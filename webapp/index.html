@@ -116,6 +116,35 @@
   .kv:last-child{border-bottom:none}
   .kv span{color:var(--hint)}
   .loading{display:flex;flex-direction:column;align-items:center;padding:60px 0;color:var(--hint)}
+  /* Rangli asosiy amallar: ikkala tugma yonma-yon */
+  .hero{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 14px}
+  .tile{position:relative;overflow:hidden;border:0;border-radius:18px;padding:14px;min-height:112px;
+    display:flex;flex-direction:column;justify-content:space-between;gap:10px;color:#fff;text-align:left;
+    font-family:inherit;cursor:pointer;box-shadow:0 10px 22px rgba(35,60,140,.18);transition:transform .12s}
+  .tile:active{transform:scale(.97)}
+  .tile:after{content:"";position:absolute;right:-26px;top:-26px;width:96px;height:96px;border-radius:50%;
+    background:rgba(255,255,255,.16)}
+  .tile.create{background:linear-gradient(135deg,#4f7cff 0%,#8b5cf6 100%)}
+  .tile.check{background:linear-gradient(135deg,#0ea5e9 0%,#10b981 100%)}
+  .tile .ti{font-size:24px;line-height:1}
+  .tile b{display:block;font-size:14.5px;line-height:1.25}
+  .tile span{display:block;font-size:11.5px;opacity:.92;margin-top:3px}
+  /* Xizmat kartalari: har biri o'z rangida */
+  .svc{position:relative;overflow:hidden}
+  .svc .emoji{width:38px;height:38px;border-radius:12px;display:flex;align-items:center;
+    justify-content:center;background:var(--tint,#eef2ff)}
+  .grid .svc:nth-child(6n+1){--tint:#eef2ff}
+  .grid .svc:nth-child(6n+2){--tint:#ecfdf5}
+  .grid .svc:nth-child(6n+3){--tint:#fff7ed}
+  .grid .svc:nth-child(6n+4){--tint:#fdf2f8}
+  .grid .svc:nth-child(6n+5){--tint:#f5f3ff}
+  .grid .svc:nth-child(6n){--tint:#eff6ff}
+  .btn{background:linear-gradient(135deg,#4f7cff,#8b5cf6);box-shadow:0 8px 18px rgba(79,124,255,.22)}
+  .btn.green{background:linear-gradient(135deg,#0ea5e9,#10b981)}
+  .btn.red{background:linear-gradient(135deg,#ef4444,#f97316)}
+  .final-card{background:linear-gradient(135deg,rgba(79,124,255,.12),rgba(139,92,246,.12));
+    border:1px solid rgba(79,124,255,.28)}
+  .final-score{font-size:26px;font-weight:800;line-height:1.15}
 </style>
 </head>
 <body>
@@ -135,7 +164,7 @@ if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor(
 
 const T = {
   uz:{ create:"Yaratish", orders:"Buyurtmalar", profile:"Profil", newdoc:"Yangi hujjat",
-    pick:"Xizmatni tanlang", topic:"Mavzu", topicPh:"Masalan: Sun’iy intellekt ta’lim tizimida",
+    pick:"Xizmatni tanlang", createStart:"Yaratishni boshlash", createSub:"Slayd, referat, insho…", topic:"Mavzu", topicPh:"Masalan: Sun’iy intellekt ta’lim tizimida",
     pages:"Hajm", lang:"Til", format:"Format", author:"Bajardi (F.I.Sh.)", authorPh:"Aliyeva N., 201-guruh",
     inst:"OTM nomi", instPh:"Toshkent davlat iqtisodiyot universiteti",
     fac:"Fakultet", dept:"Kafedra", subject:"Fan", checker:"Tekshirdi",
@@ -159,7 +188,7 @@ const T = {
     close:"Yopish", planReady:"Reja tayyor", retry:"Qayta urinish",
     check:"Esse tekshirish", checkSub:"12 mezon · 24 ball · imlo va uslub",
     checkTitle:"Esse tekshiruvi",
-    checkIntro:"12 ta rasmiy mezon, har biri 0–2 ball — jami 24 ball. Natija 75 ballik shkalada ham ko‘rsatiladi. Reja va epigraf yozilmaydi.",
+    checkIntro:"12 ta rasmiy mezon, har biri 0–2 ball (0,5 qadam bilan) — jami 24 ball. Imlo, tinish, qo‘shimcha va so‘z qo‘llash xatolar soni bo‘yicha baholanadi. Natija 75 ballik shkalada ham ko‘rsatiladi.",
     checkTopicLabel:"Mavzu yoki topshiriq", checkTopicPh:"Esse qaysi mavzu bo‘yicha yozilgan (bo‘sh qoldirish mumkin)",
     checkTextLabel:"Ish matni", checkTextPh:"Esse matnini shu yerga yozing yoki fayl tanlang…",
     checkFile:"Fayl (DOCX, TXT yoki rasm)", checkFileHint:"Fayl tanlansa, yuqoridagi matn o‘rniga fayl tekshiriladi.",
@@ -167,7 +196,7 @@ const T = {
     checkNeedWork:"Matn yoki fayl yuboring",
     checkFoot:"100 so‘zdan kam, mavzuga mos bo‘lmagan yoki ko‘chirilgan ish — 2 ball; faqat kirish yoki to‘liq kirill — 0 ball."},
   ru:{ create:"Создать", orders:"Заказы", profile:"Профиль", newdoc:"Новый документ",
-    pick:"Выберите услугу", topic:"Тема", topicPh:"Например: Искусственный интеллект в образовании",
+    pick:"Выберите услугу", createStart:"Начать создание", createSub:"Слайды, реферат, эссе…", topic:"Тема", topicPh:"Например: Искусственный интеллект в образовании",
     pages:"Объём", lang:"Язык", format:"Формат", author:"Исполнитель (Ф.И.О.)", authorPh:"Алиева Н., 201-группа",
     inst:"Название вуза", instPh:"Ташкентский государственный экономический университет",
     fac:"Факультет", dept:"Кафедра", subject:"Предмет", checker:"Проверил",
@@ -191,7 +220,7 @@ const T = {
     close:"Закрыть", planReady:"План готов", retry:"Повторить",
     check:"Проверка эссе", checkSub:"12 критериев · 24 балла · орфография и стиль",
     checkTitle:"Проверка эссе",
-    checkIntro:"12 официальных критериев по 0–2 балла — всего 24. Итог также показывается по 75-балльной шкале. План и эпиграф не пишутся.",
+    checkIntro:"12 официальных критериев по 0–2 балла (шаг 0,5) — всего 24. Орфография, пунктуация, аффиксы и словоупотребление оцениваются по числу ошибок. Итог также показывается по 75-балльной шкале.",
     checkTopicLabel:"Тема или задание", checkTopicPh:"По какой теме написано эссе (можно оставить пустым)",
     checkTextLabel:"Текст работы", checkTextPh:"Вставьте текст эссе или выберите файл…",
     checkFile:"Файл (DOCX, TXT или фото)", checkFileHint:"Если выбран файл, проверяется он, а не текст выше.",
@@ -199,7 +228,7 @@ const T = {
     checkNeedWork:"Отправьте текст или файл",
     checkFoot:"Меньше 100 слов, не по теме или списано — 2 балла; только вступление или кириллица — 0."},
   en:{ create:"Create", orders:"Orders", profile:"Profile", newdoc:"New document",
-    pick:"Choose a service", topic:"Topic", topicPh:"For example: Artificial intelligence in education",
+    pick:"Choose a service", createStart:"Start creating", createSub:"Slides, essays, reports…", topic:"Topic", topicPh:"For example: Artificial intelligence in education",
     pages:"Volume", lang:"Language", format:"Format", author:"Author (full name)", authorPh:"Aliyeva N., group 201",
     inst:"University", instPh:"Tashkent State University of Economics",
     fac:"Faculty", dept:"Department", subject:"Subject", checker:"Supervisor",
@@ -223,7 +252,7 @@ const T = {
     close:"Close", planReady:"Outline ready", retry:"Retry",
     check:"Check an essay", checkSub:"12 criteria · 24 points · spelling and style",
     checkTitle:"Essay review",
-    checkIntro:"12 official criteria, 0–2 points each — 24 in total. The result is also shown on the 75-point scale. No outline or epigraph.",
+    checkIntro:"12 official criteria, 0–2 points each (0.5 steps) — 24 in total. Spelling, punctuation, affixes and word usage are scored by the number of errors. The result is also shown on the 75-point scale.",
     checkTopicLabel:"Topic or task", checkTopicPh:"Which topic the essay is about (optional)",
     checkTextLabel:"Essay text", checkTextPh:"Paste the essay text or choose a file…",
     checkFile:"File (DOCX, TXT or image)", checkFileHint:"If a file is chosen, the file is checked instead of the text above.",
@@ -460,14 +489,16 @@ function renderHome(){
       <div class="name">${esc(item.name)}</div>
       <div class="meta">${optionSummary(item)}</div>
     </div>`).join("");
-  // Botdagi «Yaratishni boshlash» bo'limidek: esse tekshirish alohida karta.
-  const checkCard = `<div class="svc" data-check="1" style="flex-direction:row;align-items:center;gap:12px">
-      <div class="emoji">🔍</div>
-      <div style="flex:1;min-width:0"><div class="name">${esc(t("check"))}</div>
-      <div class="meta">${esc(t("checkSub"))}</div></div><div class="chev">›</div></div>`;
+  // Botdagi kabi ikkala asosiy amal yonma-yon va rangli.
+  const hero = `<div class="hero">
+      <button class="tile create" data-create="1"><span class="ti">🚀</span>
+        <span><b>${esc(t("createStart"))}</b><span>${esc(t("createSub"))}</span></span></button>
+      <button class="tile check" data-check="1"><span class="ti">📝</span>
+        <span><b>${esc(t("check"))}</b><span>${esc(t("checkSub"))}</span></span></button>
+    </div>`;
   app.innerHTML = `<div class="wrap">${header()}
-    <h2>${esc(t("pick"))}</h2>
-    <div class="grid" style="grid-template-columns:1fr;margin-bottom:10px">${checkCard}</div>
+    ${hero}
+    <h2 id="services">${esc(t("pick"))}</h2>
     <div class="grid">${cards}</div>
     ${state.history.length ? `<h2>${esc(t("orders"))}</h2><div class="card">${state.history.slice(0,3).map(orderRow).join("")}</div>` : ""}
     <p class="muted center" style="margin:18px 0 8px">Talaba AI · Mini App</p>
@@ -475,6 +506,11 @@ function renderHome(){
   app.querySelectorAll("[data-svc]").forEach(node => node.onclick = () => openService(node.dataset.svc));
   const checkNode = app.querySelector("[data-check]");
   if (checkNode) checkNode.onclick = openCheck;
+  const createNode = app.querySelector("[data-create]");
+  if (createNode) createNode.onclick = () => {
+    const target = document.getElementById("services");
+    if (target) target.scrollIntoView({behavior:"smooth", block:"start"});
+  };
   bindOrderRows();
 }
 
@@ -824,7 +860,7 @@ function renderCheck(){
     </div>
     ${c.busy ? `<div class="card center" style="padding:20px"><div class="spinner"></div>
       <p class="muted" style="margin:0">${esc(t("checkWait"))}</p></div>` : ""}
-    <button class="btn" id="cGo" ${disabled}>🔍 ${esc(t("checkStart"))}</button>
+    <button class="btn green" id="cGo" ${disabled}>🔍 ${esc(t("checkStart"))}</button>
     <p class="muted center" style="margin:12px 0 4px">${esc(t("checkFoot"))}</p>
   </div>`;
   document.getElementById("back").onclick = () => { state.checkOpen = false; state.tab = "home"; render(); };
@@ -867,6 +903,7 @@ async function runCheck(){
 
 function renderCheckReport(report){
   const L = report.labels || {};
+  const nf = (value) => String(value == null ? 0 : value).replace(".", ",");
   const secLabels = L.sections || {};
   const sec = report.sections || {};
   const marks = ["kirish", "asosiy", "xulosa"].map(key =>
@@ -905,8 +942,16 @@ function renderCheckReport(report){
     ${(report.strengths || []).length ? `<h2>${esc(L.strengths || "")}</h2><div class="card">${bullets(report.strengths)}</div>` : ""}
     ${(report.advice || []).length ? `<h2>${esc(L.advice || "")}</h2><div class="card">${bullets(report.advice)}</div>` : ""}
     ${report.review ? `<h2>${esc(L.review || "")}</h2><div class="card"><p class="muted" style="margin:0">${esc(report.review)}</p></div>` : ""}
+    <div class="card final-card center">
+      <div class="muted">${esc(L.final || "")}</div>
+      <div class="final-score">${nf(report.total)}<span style="font-size:16px;opacity:.65">/${report.max_total}</span></div>
+      <div class="muted" style="margin-top:2px">${report.percent}% · ${esc(L.scale || "")}: ${report.scale_75}/${report.max_scale}</div>
+      ${report.rule
+        ? `<div class="field-note" style="margin-top:6px">${esc(L.final_rule || "")}</div>`
+        : `<div class="field-note" style="margin-top:6px">${esc(L.final_sum || "")}: ${nf(report.bands_sum)}</div>`}
+    </div>
     <div class="stack" style="margin:8px 0 12px">
-      <button class="btn" id="cAgain">🔁 ${esc(t("checkAgain"))}</button>
+      <button class="btn green" id="cAgain">🔁 ${esc(t("checkAgain"))}</button>
     </div>
   </div>`;
   document.getElementById("back").onclick = () => { state.checkOpen = false; state.tab = "home"; render(); };

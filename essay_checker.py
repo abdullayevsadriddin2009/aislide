@@ -1822,8 +1822,12 @@ def report_payload(report, lang="uz"):
     """Hisobotni Mini App uchun to'liq JSON lug'atiga aylantiradi."""
     info = labels(lang)
     total = float(report.get("total") or 0)
+    bands_sum = round(sum((report.get("scores") or {}).values()) * 2) / 2
+    rule = any(flag in RULE_FLAGS for flag in report.get("flags") or [])
     return {
         "total": total,
+        "bands_sum": bands_sum,
+        "rule": rule,
         "max_total": MAX_TOTAL,
         "scale_75": int(report.get("scale_75") or to_scale_75(total)),
         "max_scale": SCALE_MAX,
@@ -1862,5 +1866,9 @@ def report_payload(report, lang="uz"):
             "epigraph_written": info["epigraph_written"],
             "not_graded": info["not_graded_title"],
             "not_graded_text": info["flags"]["not_graded"],
+            "final": info["final"],
+            "final_sum": info["final_sum"],
+            "final_rule": info["final_rule"],
+            "ball": info["ball"],
         },
     }

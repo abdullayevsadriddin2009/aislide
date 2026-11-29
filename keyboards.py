@@ -21,11 +21,13 @@ def main_kb(lang="uz"):
     mini_row = []
     if config.WEBAPP_URL:
         mini_row = [[KeyboardButton(text=t("btn_app", lang),
-                                    web_app=WebAppInfo(url=config.WEBAPP_URL + "/app"))]]
+                                    web_app=WebAppInfo(url=config.WEBAPP_URL + "/app"),
+                                    style="primary")]]
+    # «Yaratishni boshlash» va «Esse tekshirish» yonma-yon: ikkala asosiy
+    # amal bir qatorda, ranglari bilan ajralib turadi.
     return ReplyKeyboardMarkup(keyboard=[
-        [KeyboardButton(text=t("btn_create", lang))],
-        # Esse tekshiruvi asosiy menyuda — /start dan keyin darhol ko'rinadi.
-        [KeyboardButton(text=t("btn_check_essay", lang))]] + mini_row + [
+        [KeyboardButton(text=t("btn_create", lang), style="primary"),
+         KeyboardButton(text=t("btn_check_essay", lang), style="success")]] + mini_row + [
         [KeyboardButton(text=t("btn_chat", lang)), KeyboardButton(text=t("btn_balance", lang))],
         [KeyboardButton(text=t("btn_referral", lang)), KeyboardButton(text=t("btn_help", lang))],
         [KeyboardButton(text=t("btn_lang", lang))],
@@ -85,8 +87,10 @@ def services_all_kb(lang="uz"):
     for code, s in SERVICES.items():
         rows.append([InlineKeyboardButton(text=f'{s["emoji"]} {service_name(code, lang)}', callback_data=f"svc:{code}")])
     # Yozma ishni tekshirish — material yaratish emas, tahlil qilish bo'limi.
-    rows.append([InlineKeyboardButton(text=t("btn_check_essay", lang), callback_data="check:start")])
-    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text=t("btn_check_essay", lang),
+                                      callback_data="check:start", style="success")])
+    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang),
+                                      callback_data="cancel", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ===== Parametr (pages/questions/words) =====
@@ -107,7 +111,8 @@ def option_kb_for(service, lang="uz"):
     label_key = OPTION_LABELS.get(otype, "pages_label")
     rows = [[InlineKeyboardButton(text=f"{icon} {t(label_key, lang, n=v)}", callback_data=f"opt:{otype}:{v}")]
             for v in values]
-    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def option_label(service, options, lang="uz"):
@@ -119,8 +124,10 @@ def option_label(service, options, lang="uz"):
 # ===== Tasdiqlash =====
 def confirm_kb(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("btn_confirm", lang), callback_data="confirm:yes"),
-         InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
+        [InlineKeyboardButton(text=t("btn_confirm", lang), callback_data="confirm:yes",
+                              style="success"),
+         InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                              style="danger")],
     ])
 
 # ===== Fan (slayd) =====
@@ -153,7 +160,8 @@ def slide_count_kb(lang="uz"):
             callback_data=f"scnt:{n}"
         ) for n in counts[i:i+3]]
         rows.append(row)
-    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ===== Taqdimot dizayni: 6 ta mustaqil variant =====
@@ -167,7 +175,8 @@ def template_kb(lang="uz"):
             text=f"{design['emoji']} {label}",
             callback_data=f"tmpl:{key}"
         )])
-    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ===== O'zbek alifbosi: eski yoki yangi =====
@@ -176,7 +185,8 @@ def alphabet_kb(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=t("btn_alpha_old", lang), callback_data="alpha:old")],
         [InlineKeyboardButton(text=t("btn_alpha_new", lang), callback_data="alpha:new")],
-        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
+        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")],
     ])
 
 
@@ -222,7 +232,8 @@ def format_kb(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=t("word_format", lang), callback_data="fmt:docx"),
          InlineKeyboardButton(text=t("pdf_format", lang), callback_data="fmt:pdf")],
-        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
+        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")],
     ])
 
 def slide_format_kb(lang="uz"):
@@ -230,7 +241,8 @@ def slide_format_kb(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=t("pptx_format", lang), callback_data="fmt:pptx"),
          InlineKeyboardButton(text=t("pdf_format", lang), callback_data="fmt:pdf")],
-        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
+        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel",
+                                          style="danger")],
     ])
 
 # ===== Kanal obunasi (admin) =====

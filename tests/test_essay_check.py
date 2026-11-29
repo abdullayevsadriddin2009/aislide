@@ -315,6 +315,11 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(payload["criteria"][0]["name"], "Publitsistik uslub")
         self.assertEqual(payload["labels"]["total"], "Jami")
         self.assertTrue(payload["sections"]["asosiy"])
+        # Mini App bot bilan bir xil yakuniy hisobni ko'rsatadi.
+        self.assertEqual(payload["bands_sum"], 24)
+        self.assertFalse(payload["rule"])
+        self.assertEqual(payload["labels"]["final"], "Yakuniy natija")
+        self.assertEqual(payload["labels"]["final_sum"], "12 band yig'indisi")
 
     def test_prompt_contains_official_bands_and_topic(self):
         prompt = ec.build_prompt("Matn.", "Mavzu matni")
