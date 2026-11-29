@@ -43,9 +43,13 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(report["max_total"], 24)
 
     def test_scores_written_as_text_are_parsed(self):
-        scores = ec.band_scores({"imlo": "2/2", "tinish": "1 ball", "soz": None})
+        scores = ec.band_scores({"imlo": "2/2", "tinish": "1 ball", "soz": None,
+                                 "mantiq": "1,5 ball", "izchillik": "0.5/2"})
         self.assertEqual(scores["imlo"], 2)
         self.assertEqual(scores["tinish"], 1)
+        # Rasmiy mezonda yarim ball bor.
+        self.assertEqual(scores["mantiq"], 1.5)
+        self.assertEqual(scores["izchillik"], 0.5)
         # Baholanmagan band 0 emas, o'rtacha 1 ball oladi.
         self.assertEqual(scores["soz"], 1)
 
@@ -210,27 +214,39 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(report["total"], 0)
         self.assertEqual(report["scale_75"], 0)
 
-    def test_cyrillic_essay_is_graded_by_old_alphabet_rules(self):
-        # Eski (kirill) alifboda yozilgan ish 0 ball olmaydi: imlo va tinish shu
-        # alifbo qoidalari bo'yicha tekshiriladi, alifbo tanlovi kamchilik emas.
+    def test_full_cyrillic_essay_gets_zero(self):
+        # Rasmiy qoida: to'liq kirill alifbosidagi ish tekshirilmaydi — 0 ball.
         report = self._report(text=CYRILLIC_TEXT)
-        self.assertNotIn("cyrillic", report["flags"])
+        self.assertIn("cyrillic", report["flags"])
         self.assertEqual(report["script"], "cyrillic")
-        self.assertEqual(report["total"], 24)
+        self.assertEqual(report["total"], 0)
+        self.assertEqual(report["scale_75"], 0)
+        self.assertIn("0 ball", ec.format_report(report, "uz"))
         prompt = ec.build_prompt(CYRILLIC_TEXT, "Mavzu")
-        self.assertIn("kirill", prompt)
-        self.assertIn("lotin harflariga o'girmang", prompt)
+        self.assertIn("to'liq kirill alifbosida", prompt)
+        self.assertIn("0 ball", prompt)
 
     def test_latin_essay_keeps_latin_rules(self):
         report = self._report()
         self.assertEqual(report["script"], "latin")
         self.assertIn("lotin yozuvidagi o'zbek alifbosida", ec.build_prompt(LONG_TEXT, "Mavzu"))
 
-    def test_alphabet_swap_is_not_a_spelling_error(self):
-        # «мактаб» → «maktab» — bu imlo xatosi emas, alifbo almashtirish.
-        data = {"scores": {key: 1 for key in ec.CRITERIA_KEYS},
+    def test_cyrillic_word_in_latin_text_is_a_spelling_error(self):
+        # Rasmiy qoida: lotin matni ichidagi kirill so'z — imloviy xato.
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
                 "errors": [{"quote": "мактаб", "fix": "maktab", "type": "imlo"}]}
-        text = CYRILLIC_TEXT + " Мактаб таълими жуда муҳим."
+        text = LONG_TEXT + " Мактаб таълими жуда муҳим."
+        report = ec.normalize_report(data, text, "uz", "", from_image=True)
+        self.assertEqual(len(report["errors"]), 1)
+        self.assertEqual(report["scores"]["imlo"], 1.5)
+
+    def test_alphabet_swap_inside_latin_text_is_not_double_counted(self):
+        # Lotin matnida «maktab» → «мактаб» — alifbo almashtirish emas, balki
+        # o'sha kirill so'zning o'zi xato sifatida bir marta sanaladi.
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "maktab", "fix": "мактаб", "type": "imlo"},
+                           {"quote": "maktab", "fix": "maktab", "type": "imlo"}]}
+        text = LONG_TEXT + " maktab ta'limi muhim."
         report = ec.normalize_report(data, text, "uz", "", from_image=True)
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["scores"]["imlo"], 2)
@@ -243,8 +259,12 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn(str(ec.MAX_ERRORS), prompt)
 
     def test_scale_75_conversion(self):
+        # Rasmiy jadval: 24→75, 23,5→74, 18→63, 12→51, 0,5→28, 0→0.
         self.assertEqual(ec.to_scale_75(24), 75)
-        self.assertEqual(ec.to_scale_75(12), 38)
+        self.assertEqual(ec.to_scale_75(23.5), 74)
+        self.assertEqual(ec.to_scale_75(18), 63)
+        self.assertEqual(ec.to_scale_75(12), 51)
+        self.assertEqual(ec.to_scale_75(0.5), 28)
         self.assertEqual(ec.to_scale_75(0), 0)
         self.assertEqual(self._report()["scale_75"], 75)
 
@@ -261,8 +281,9 @@ class EssayCheckerTest(unittest.TestCase):
                                             "type": "imlo", "rule": "imlo qoidasi"}],
                                "review": "Yaxshi ish."})
         text = ec.format_report(report, "uz")
-        self.assertIn("24/24 ball (100%)", text)
-        self.assertIn("7. Imlo — 2/2", text)
+        # Bitta imlo xatosi — rasmiy jadval bo'yicha 1,5 ball.
+        self.assertIn("23,5/24 ball (98%)", text)
+        self.assertIn("7. Imlo — 1,5/2", text)
         self.assertIn("12. Adabiy til me'yorlari — 2/2", text)
         self.assertIn("taraqqiyotining", text)
         self.assertNotIn("<", text)
@@ -299,7 +320,7 @@ class EssayCheckerTest(unittest.TestCase):
         prompt = ec.build_prompt("Matn.", "Mavzu matni")
         self.assertIn("12 ta band", prompt)
         self.assertIn("Mavzu matni", prompt)
-        self.assertIn("FAQAT 0, 1 yoki 2 ball", prompt)
+        self.assertIn("FAQAT 0, 0,5, 1, 1,5 yoki 2 ball", prompt)
         self.assertIn("reja va epigraf yozilmaydi", prompt)
 
     def test_word_count_keeps_apostrophe_words(self):
@@ -328,14 +349,16 @@ class EssayCheckerTest(unittest.TestCase):
                 "sections": {"kirish": True, "asosiy": True, "xulosa": True},
                 "errors": [{"quote": "tizimi", "fix": "tizim", "type": "imlo"}]}
         image = ec.normalize_report(data, LONG_TEXT, "uz", "AI", from_image=True)
-        # Bitta xato — 0 emas, 1: 0 faqat ko'p xato bo'lganda qo'yiladi.
-        self.assertEqual(image["scores"]["imlo"], 1)
+        # Bitta xato — rasmiy jadval bo'yicha 1,5 ball.
+        self.assertEqual(image["scores"]["imlo"], 1.5)
         self.assertEqual(image["scores"]["tinish"], 2)    # xato ko'rsatilmagan
         self.assertEqual(image["scores"]["paremiya"], 2)  # dalilsiz tushirilmaydi
         self.assertGreater(image["total"], 5)
-        # Matn faylida bunday yumshoq tuzatish yo'q.
+        # Matn faylida ham ball xatolar sonidan hisoblanadi: tinish xatosi
+        # ko'rsatilmagan — 2, imlo esa bitta xato bilan 1,5.
         plain = ec.normalize_report(data, LONG_TEXT, "uz", "AI")
-        self.assertEqual(plain["scores"]["tinish"], 0)
+        self.assertEqual(plain["scores"]["tinish"], 2)
+        self.assertEqual(plain["scores"]["imlo"], 1.5)
 
     def test_structure_is_detected_from_the_text_not_from_ai(self):
         """Uch xatboshli esse «kirish/asosiy/xulosa yo'q» bo'lib qolmasin."""
@@ -370,8 +393,8 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["scores"]["tinish"], 2)
 
-    def test_bands_lowered_without_quoted_defect_are_not_lowered(self):
-        """Umumiy gap («ba'zi joylarda...») bilan band tushirilmaydi."""
+    def test_generic_note_lowering_is_not_forced_up(self):
+        """Umumiy gap bilan qo'yilgan 1 ball 2 ga ko'tarilmaydi (oshirib yuborilmasin)."""
         scores = {key: 2 for key in ec.CRITERIA_KEYS}
         scores.update({"uslub": 1, "izchillik": 1})
         data = {"scores": scores,
@@ -379,9 +402,8 @@ class EssayCheckerTest(unittest.TestCase):
                                    "chetga chiqadi",
                           "izchillik": "Mavzular takrorlanadi, izchil oqim yo'q"}}
         report = ec.normalize_report(data, LONG_TEXT, "uz")
-        self.assertEqual(report["scores"]["uslub"], 2)
-        self.assertEqual(report["scores"]["izchillik"], 2)
-        self.assertEqual(report["notes"]["uslub"], "")
+        self.assertEqual(report["scores"]["uslub"], 1)
+        self.assertEqual(report["scores"]["izchillik"], 1)
 
     def test_repetition_claim_with_a_single_occurrence_is_ignored(self):
         # AI «takrorlanadi» deb bir marta uchraydigan jumlani keltirsa, bu
@@ -640,7 +662,7 @@ class EssayCheckerTest(unittest.TestCase):
         data["scores"]["imlo"] = 0
         report = ec.normalize_report(data, text, "uz", "", from_image=True)
         self.assertEqual(len(report["errors"]), 2)
-        self.assertEqual(report["scores"]["imlo"], 1)
+        self.assertEqual(report["scores"]["imlo"], 1.5)
 
     def test_personal_opinion_note_about_qarash_is_rejected(self):
         """«Shaxsiy qarashi ifodalanmagan» izohi «Menimcha» bo'lsa asossiz."""
@@ -667,6 +689,61 @@ class EssayCheckerTest(unittest.TestCase):
         report = ec.normalize_report(data, text, "uz")
         self.assertTrue(report["sections"]["xulosa"])
         self.assertEqual(report["scores"]["qismlar"], 2)
+
+    def test_official_error_score_table(self):
+        """Rasmiy jadval: 0→2; 1-2→1,5; 3-4→1; 5-6→0,5; 7+→0."""
+        expected = {0: 2, 1: 1.5, 2: 1.5, 3: 1, 4: 1, 5: 0.5, 6: 0.5, 7: 0, 9: 0}
+        for count, score in expected.items():
+            self.assertEqual(ec.official_error_score(count), score, count)
+
+    def test_spelling_band_follows_the_official_error_count(self):
+        """Etiborsiz qoldirilgan xatolar 2 ballga olib kelmasin, son bo'yicha baholansin."""
+        misspelled = [("shaxar", "shahar"), ("kitop", "kitob"), ("maktap", "maktab"),
+                      ("dastir", "dastur"), ("muammmo", "muammo"), ("qarror", "qaror"),
+                      ("davlot", "davlat")]
+        text = LONG_TEXT + " " + " ".join(quote for quote, _ in misspelled)
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": quote, "fix": fix, "type": "imlo"}
+                           for quote, fix in misspelled]}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(len(report["errors"]), len(misspelled))
+        self.assertEqual(report["scores"]["imlo"], 0)
+
+    def test_unconfirmed_errors_are_not_counted_in_the_band(self):
+        """Matnda bo'lmagan «xato»lar songa qo'shilmaydi."""
+        text = LONG_TEXT + " shaxar kitop maktap dastir muammmo"
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "shaxar", "fix": "shahar", "type": "imlo"},
+                           {"quote": "kitop", "fix": "kitob", "type": "imlo"},
+                           {"quote": "maktap", "fix": "maktab", "type": "imlo"},
+                           {"quote": "dastir", "fix": "dastur", "type": "imlo"},
+                           {"quote": "muammmo", "fix": "muammo", "type": "imlo"},
+                           {"quote": "umumanmatnda yoq", "fix": "umuman yo'q",
+                            "type": "imlo"},
+                           {"quote": "yana bir toqima", "fix": "to'qima", "type": "imlo"}]}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(len(report["errors"]), 5)
+        self.assertEqual(report["scores"]["imlo"], 0.5)
+
+    def test_repeated_error_is_counted_once(self):
+        """Bir xil xato bir necha o'rinda — bitta xato (rasmiy qoida)."""
+        text = LONG_TEXT + " shaxar shaxar shaxar"
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "shaxar", "fix": "shahar", "type": "imlo"}] * 3}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(len(report["errors"]), 1)
+        self.assertEqual(report["scores"]["imlo"], 1.5)
+
+    def test_word_choice_keeps_a_lower_expert_score(self):
+        """Xato ro'yxatida yo'q bo'lsa ham, so'z qo'llashdagi past baho saqlanadi."""
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores.update({"soz": 1, "qoshimchalar": 1, "imlo": 0})
+        data = {"scores": scores, "errors": []}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertEqual(report["scores"]["soz"], 1)
+        self.assertEqual(report["scores"]["qoshimchalar"], 1)
+        # Imlo esa xatolar soniga tayanadi: xato yo'q — 2.
+        self.assertEqual(report["scores"]["imlo"], 2)
 
 
 if __name__ == "__main__":

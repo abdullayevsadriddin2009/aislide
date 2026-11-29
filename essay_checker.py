@@ -1,17 +1,20 @@
 """Yozma ishni (esse) Milliy sertifikat mezoni bo'yicha tekshirish.
 
 Asos: Bilim va malakalarni baholash agentligining «Ona tili va adabiyot fanidan
-yozma ishni baholashga qo'yiladigan talablar» hujjati (uzbmb.uz). Esseda 12 ta
-band bor, har biri 0 dan 2 ballgacha — jami 24 ball. Hujjatdagi qat'iy qoidalar
-ham hisobga olinadi:
+yozma ishni baholashga qo'yiladigan talablar» hujjati va 2025-yildagi rasmiy
+mezon (uzbmb.uz). Esseda 12 ta band bor, har biri 0 / 0,5 / 1 / 1,5 / 2 ball —
+jami 24 ball. Rasmiy qoidalar:
 
 * mavzuga mos bo'lmagan ish — 2 ball;
 * 100 so'zdan kam ish — 2 ball;
 * boshqa manbadan ko'chirilgan ish — 2 ball;
-* faqat kirish qismi yozilgani — 0 ball.
+* faqat kirish qismi yozilgani — 0 ball;
+* to'liq kirill alifbosida yozilgan ish tekshirilmaydi — 0 ball;
+* lotin matni ichidagi kirill so'z/harflar — imloviy xato.
 
-Ish lotin yoki kirill alifbosida yozilgan bo'lishi mumkin: alifbo tanlovi
-kamchilik emas, imlo va tinish shu alifbo qoidalari bo'yicha baholanadi.
+Imlo, tinish, qo'shimcha va so'z qo'llash bandlari xatolar SONI bo'yicha
+baholanadi: 0 xato — 2; 1–2 — 1,5; 3–4 — 1; 5–6 — 0,5; 7 va undan ko'p — 0.
+Matn 75 ballik shkalaga rasmiy jadval bo'yicha o'tkaziladi (24→75, 12→51).
 
 Foydalanuvchi DOCX/TXT fayl, rasm yoki matn yuboradi; rasm Gemini vision orqali
 o'qiladi. Hisobotda har bir band bo'yicha ball, aniq xatolar va taqriz qaytadi.
@@ -36,7 +39,9 @@ MAX_IMAGE_SIDE = 2600      # qo'lyozma ingichka: kichik rasmda harflar yo'qoladi
 MIN_IMAGE_SIDE = 1700      # bundan kichik suratni kattalashtiramiz (ingichka harflar)
 MAX_PER_BAND = 2
 MAX_TOTAL = 24
+SCORE_STEP = 0.5          # rasmiy mezon: 0 / 0,5 / 1 / 1,5 / 2
 MIN_WORDS = 100
+FULL_CYRILLIC_RATIO = 0.9  # «to'liq kirill alifbosida» — tekshirilmaydi, 0 ball
 MIN_OCR_WORDS = 25         # bundan kam o'qilgan rasm — to'liq o'qilmagan bo'lishi mumkin
 # Bir vaqtda 6-7 foydalanuvchi albom yuborsa, o'nlab so'rov birdaniga ketib
 # bepul limitlarni «portlatadi». Navbat bilan yuborilsa, ko'proq so'rov muvaffaqiyatli
@@ -64,6 +69,34 @@ CRITERIA = (
 )
 
 CRITERIA_KEYS = tuple(key for key, _ in CRITERIA)
+
+# Rasmiy mezon jadvalidagi ta'riflar (2025-yil, uzbmb.uz). Har bir band
+# 2 / 1,5 / 1 / 0,5 / 0 ball bilan baholanadi.
+BAND_GUIDE = (
+    "1. uslub — 2: to'liq publitsistik; 1,5: ayrim o'rinlarda chekinilgan; "
+    "1: qisman publitsistik; 0,5: to'liq badiiy; 0: to'liq so'zlashuv.\n"
+    "2. qarashlar — 2: ikkala qarash va shaxsiy qarash to'la; 1,5: ikkala qarash "
+    "bor, shaxsiy fikr yo'q; 1: bitta qarash to'la; 0,5: bitta qarash qisman; "
+    "0: qarashlar yoritilmagan.\n"
+    "3. dalillar — 2: ikkala qarash dalillangan; 1,5: faqat bittasi; 1: ayrim "
+    "dalillar vaziyatga mos emas; 0,5: dalillar vaziyatga mos emas; "
+    "0: dalillanmagan.\n"
+    "4. qismlar — 2: kirish, asosiy qism, xulosa to'la; 1,5: faqat ikkitasi "
+    "to'la; 1: ikkitasi yuza; 0,5: faqat bittasi to'la; 0: faqat bittasi yuza.\n"
+    "5. mantiq — 2: xato yo'q, xatboshilar to'g'ri; 1,5: 1-2 xato; 1: 3-4 xato; "
+    "0,5: 5-6 xato; 0: 7+ xato yoki xatbosh yo'q.\n"
+    "6. izchillik — 2: takror yo'q; 1,5: 1-2 takror (izchillik buzilmagan); "
+    "1: 3-4 takror; 0,5: 5-6 takror; 0: 7+ takror.\n"
+    "7. imlo — 2: xato yo'q; 1,5: 1-2 xato; 1: 3-4 xato; 0,5: 5-6 xato; 0: 7+.\n"
+    "8. tinish — 7-band bilan bir xil sonlar (0→2; 1-2→1,5; 3-4→1; 5-6→0,5; 7+→0).\n"
+    "9. qoshimchalar — 7-band bilan bir xil sonlar.\n"
+    "10. soz — 7-band bilan bir xil sonlar.\n"
+    "11. paremiya — 2: tasviriy ifoda va atamalar unumli; 1,5: ayrim o'rinlarda; "
+    "1: ayrim o'rinlarda noo'rin; 0,5: noo'rin qo'llangan; 0: umuman "
+    "foydalanilmagan.\n"
+    "12. adabiy — 2: sheva/vulgarizm/varvarizm/parazit so'z yo'q; 1,5: 1-2 "
+    "holat (g'alizliksiz); 1: 3-4 holat; 0,5: 5-6 holat; 0: 7+ holat."
+)
 
 # Tekshirilgan, tez javob beradigan vision modellari (tartib muhim).
 VISION_MODELS = ("gemini-2.5-flash", "gemini-flash-lite-latest",
@@ -95,6 +128,7 @@ _LABELS = {
             "offtopic": "Ish mavzuga mos emas — rasmiy qoidaga ko'ra 2 ball qo'yiladi.",
             "copied": "Ish boshqa manbadan ko'chirilgan deb baholandi — 2 ball.",
             "notask": "Faqat kirish qismi yozilgan — topshiriq bajarilmagan, 0 ball.",
+            "cyrillic": "Esse to'liq kirill alifbosida yozilgan. Rasmiy qoidaga ko'ra bunday ish tekshirilmaydi va 0 ball bilan baholanadi — lotin yozuviga asoslangan o'zbek alifbosida yozish talab qilinadi.",
             "estimated": "AI to'liq baholay olmadi; ballar matn tahlili asosida taxminiy qo'yildi. Qayta tekshirib ko'ring.",
             "not_graded": "Hozircha AI baholab bo'lmadi — bepul limitlar vaqtincha band. Ballar o'ylab topilmaydi: bir daqiqadan so'ng «Qayta tekshirish»ni bosing.",
         },
@@ -139,6 +173,7 @@ _LABELS = {
             "offtopic": "Работа не соответствует теме — по официальному правилу 2 балла.",
             "copied": "Работа оценена как списанная — 2 балла.",
             "notask": "Написано только вступление — задание не выполнено, 0 баллов.",
+            "cyrillic": "Эссе полностью написано кириллицей. По официальному правилу такая работа не проверяется и получает 0 баллов — требуется узбекская письменность на латинице.",
             "estimated": "AI не смог полностью оценить работу; баллы выставлены приблизительно. Проверьте ещё раз.",
             "not_graded": "Сейчас AI не смог оценить работу — бесплатные лимиты временно заняты. Баллы не выдумываются: нажмите «Проверить ещё раз» через минуту.",
         },
@@ -183,6 +218,7 @@ _LABELS = {
             "offtopic": "The work is off topic — the official rule gives 2 points.",
             "copied": "The work was judged copied — 2 points.",
             "notask": "Only the introduction is written — task not done, 0 points.",
+            "cyrillic": "The essay is written entirely in Cyrillic. Under the official rules it is not checked and scores 0 — the Latin-based Uzbek alphabet is required.",
             "estimated": "The AI could not grade the whole work; the scores are approximate. Please check it again.",
             "not_graded": "The AI could not grade the work right now — free limits are temporarily used up. No scores are invented: press “Check again” in a minute.",
         },
@@ -208,6 +244,17 @@ _LABELS = {
 
 def labels(lang="uz"):
     return _LABELS.get(str(lang or "uz").lower(), _LABELS["en"])
+
+
+def _fmt(value):
+    """Ballni ko'rsatish: 2, 1,5, 0,5 (o'zbekcha kasr belgisi bilan)."""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        number = 0.0
+    if abs(number - round(number)) < 1e-9:
+        return str(int(round(number)))
+    return f"{number:.1f}".replace(".", ",")
 
 
 # ===== Matn ajratish =====
@@ -436,8 +483,9 @@ def _criterion_key(raw):
 def detect_script(text):
     """Matn qaysi alifboda yozilgan: «cyrillic» yoki «latin».
 
-    Ikkala alifbo ham qabul qilinadi — imlo va tinish shu alifbo qoidalari
-    bo'yicha tekshiriladi, alifbo tanlovi uchun ball tushirilmaydi.
+    Rasmiy talab: ish lotin yozuviga asoslangan o'zbek alifbosida yoziladi.
+    To'liq kirill matn tekshirilmaydi (0 ball), lotin matnidagi kirill
+    so'zlar esa imloviy xato hisoblanadi.
     """
     return "cyrillic" if cyrillic_ratio(text) >= 0.6 else "latin"
 
@@ -914,7 +962,7 @@ def _is_fake_error(quote, fix):
 _FOREIGN_LETTER_RE = re.compile(r"[ğəıöüşçâêîôûñ]")
 
 
-def _bad_correction(quote, fix):
+def _bad_correction(quote, fix, latin_text=False):
     """Tuzatish so'zni o'zgartirmasa, alifboni almashtirsa yoki begona harf qo'shsa."""
     fix_text = str(fix or "")
     quote_text = str(quote or "")
@@ -923,6 +971,10 @@ def _bad_correction(quote, fix):
     # «мактаб» → «maktab» — bu imlo xatosi emas, alifbo almashtirish.
     quote_cyr = bool(_CYRILLIC_RE.search(quote_text))
     fix_cyr = bool(_CYRILLIC_RE.search(fix_text))
+    # Rasmiy qoida: lotin matnidagi kirill so'z — imloviy xato, uni tashlab
+    # yubormaymiz.
+    if latin_text and quote_cyr and not fix_cyr:
+        return False
     if quote_cyr != fix_cyr:
         other = fix_text if quote_cyr else quote_text
         swapped = quote_text if quote_cyr else fix_text
@@ -1063,33 +1115,22 @@ def _clean_note_claims(note):
     return re.sub(r"\s+", " ", cleaned).strip(" ,;").strip()
 
 
-def _note_evidence(note, text):
-    """Izohda matndan olingan parcha bormi (qo'shtirnoqli yoki so'zma-so'z)."""
-    note = re.sub(r"\s+", " ", str(note or "")).strip()
-    if not note:
-        return False
-    for fragment in re.findall(r"[«\"“„'‘]([^«»\"“”„'‘’]{12,})[»\"“”'’]", note):
-        if _quote_in_text(fragment, text):
-            return True
-    words = re.findall(r"[\w'’ʻ]+", note)
-    for index in range(len(words) - 3):
-        if _quote_in_text(" ".join(words[index:index + 4]), text):
-            return True
-    return False
-
 def _score_value(value):
-    """AI 2, "2", "2/2" yoki "2 ball" qaytarishi mumkin — hammasidan raqam oladi."""
+    """AI 1,5, "1,5", "1.5/2" yoki "2 ball" qaytarishi mumkin — 0,5 qadam bilan oladi."""
     if isinstance(value, bool) or value is None:
-        return 0
+        return 0.0
     if isinstance(value, (int, float)):
-        return int(round(float(value)))
-    match = re.search(r"-?\d+(?:[.,]\d+)?", str(value))
-    if not match:
-        return 0
-    try:
-        return int(round(float(match.group(0).replace(",", "."))))
-    except ValueError:
-        return 0
+        raw = float(value)
+    else:
+        match = re.search(r"-?\d+(?:[.,]\d+)?", str(value))
+        if not match:
+            return 0.0
+        try:
+            raw = float(match.group(0).replace(",", "."))
+        except ValueError:
+            return 0.0
+    raw = max(0.0, min(float(MAX_PER_BAND), raw))
+    return round(raw / SCORE_STEP) * SCORE_STEP
 
 
 def _map_scores(raw_scores):
@@ -1104,7 +1145,7 @@ def _map_scores(raw_scores):
         # null yoki bo'sh qiymat — «baholanmagan», 0 emas.
         if value is None or (isinstance(value, str) and not value.strip()):
             continue
-        mapped[key] = max(0, min(MAX_PER_BAND, _score_value(value)))
+        mapped[key] = max(0.0, min(float(MAX_PER_BAND), _score_value(value)))
     return mapped
 
 
@@ -1125,14 +1166,40 @@ def band_scores(raw_scores, fallback=1):
     return {key: mapped.get(key, fallback) for key in CRITERIA_KEYS}
 
 
+def official_error_score(count):
+    """Rasmiy jadval: xatolar soni → banddagi ball.
+
+    0 xato — 2; 1–2 — 1,5; 3–4 — 1; 5–6 — 0,5; 7 va undan ko'p — 0.
+    """
+    try:
+        value = int(count or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        return 2.0
+    if value <= 2:
+        return 1.5
+    if value <= 4:
+        return 1.0
+    if value <= 6:
+        return 0.5
+    return 0.0
+
+
 def to_scale_75(total):
-    """Rasmiy qoida: 24 ballik natija 75 ballik shkalaga o'tkaziladi."""
+    """Rasmiy jadval bo'yicha 24 ballik natijani 75 ballik shkalaga o'tkazadi.
+
+    Jadval: 24→75, 23,5→74, … 12→51, 11,5→50, … 0,5→28, 0→0. Ya'ni
+    12 ballik nuqtadan boshlab har 0,5 ball 1 shkala balliga teng.
+    """
     try:
         value = float(total or 0)
     except (TypeError, ValueError):
         value = 0.0
     value = max(0.0, min(float(MAX_TOTAL), value))
-    return int(round(value * SCALE_MAX / float(MAX_TOTAL)))
+    if value <= 0:
+        return 0
+    return int(round(51 + 2 * (value - 12)))
 
 
 def baseline_scores(text):
@@ -1170,12 +1237,14 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         note = str(mapped_notes.get(key) or "").strip()
         notes[key] = _clean_note_claims(re.sub(r"\s+", " ", note))[:200]
 
+    script = detect_script(text)
+    latin_text = script == "latin"
     errors = []
     # Xato turi faqat tekshiruvdan o'tgan yozuvlardan yig'iladi: to'qib
     # chiqarilgan yoki OCR shovqinidan kelib chiqqan «xato» bandni 0 da ushlab
     # turmasligi kerak.
-    faulted = set()
     counted = {}
+    seen = set()
     for item in (data.get("errors") or [])[:MAX_ERRORS]:
         if not isinstance(item, dict):
             continue
@@ -1183,7 +1252,8 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         fix = str(item.get("fix") or "").strip()[:160]
         if not quote and not fix:
             continue
-        if (_is_fake_error(quote, fix) or _bad_correction(quote, fix)
+        if (_is_fake_error(quote, fix)
+                or _bad_correction(quote, fix, latin_text=latin_text)
                 or _broken_word_break(quote, fix)):
             continue
         # Matnda bo'lmagan parcha — OCR xatosi yoki to'qib chiqarilgan so'z.
@@ -1197,8 +1267,16 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         # «emish» → «e'tibor qilgan» kabi uzoq o'zgartirish imlo xatosi emas:
         # imlo tuzatishi harf jihatidan yaqin bo'ladi.
         if (from_image and kind in ("imlo", "tinish")
+                and not (latin_text and _CYRILLIC_RE.search(quote)
+                         and not _CYRILLIC_RE.search(fix))
                 and _weak_correction(quote, fix)):
             continue
+        # Rasmiy qoida: bir xil xato bir necha o'rinda takrorlansa — bitta xato.
+        quote_key = _flat_text(quote)
+        if quote_key and quote_key in seen:
+            continue
+        if quote_key:
+            seen.add(quote_key)
         errors.append({
             "quote": quote,
             "fix": fix,
@@ -1206,7 +1284,6 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             "rule": str(item.get("rule") or "").strip()[:180],
         })
         counted[kind] = counted.get(kind, 0) + 1
-        faulted.add(kind)
 
     words = word_count(text)
     raw_sections = data.get("sections") if isinstance(data.get("sections"), dict) else {}
@@ -1232,6 +1309,9 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # tanlovi kamchilik emas — imlo shu alifbo qoidalari bo'yicha baholanadi.
     if words == 0:
         flags.append("blank")
+    elif script == "cyrillic" and cyrillic_ratio(text) >= FULL_CYRILLIC_RATIO:
+        # Rasmiy qoida: to'liq kirill alifbosidagi ish tekshirilmaydi — 0 ball.
+        flags.append("cyrillic")
     elif raw_sections.get("kirish") is True and not (
             raw_sections.get("asosiy") is True or raw_sections.get("xulosa") is True):
         flags.append("notask")
@@ -1247,61 +1327,46 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     elif data.get("plagiarism_suspected") is True:
         flags.append("copied")
 
-    if flags and flags[0] in ("blank", "notask"):
+    if flags and flags[0] in ("blank", "notask", "cyrillic"):
         total = 0
     elif flags and flags[0] != "ocr_short":
         total = 2
-    # AI ba'zan xato ro'yxatida ko'rsatmasdan turib imlo/tinishga 0 qo'yadi
-    # (asosan qo'lyozma OCR chiziqchalari sabab). Xato ko'rsatilmagan band 0
-    # bo'lib qolmasin — bu bahoni asossiz tushirardi.
-    # Faqat qo'lyozma (OCR) yo'lida: matn faylida AI 0 qo'ysa, bu haqiqiy
-    # baho bo'lishi mumkin. Barcha bandlar 0 bo'lsa ham tegilmaydi (sxema
-    # nusxasi) — u holat `_unscored` orqali qayta baholanadi.
-    if from_image and not flags and words >= MIN_WORDS and sum(scores.values()) > 0:
-        for key in ("imlo", "tinish", "qoshimchalar", "soz", "paremiya", "adabiy"):
-            if scores[key] == 0 and key not in faulted:
-                scores[key] = 1
-        total = sum(scores.values())
-    # Ko'rsatilgan xato bo'lmasa, til bandi «o'rtacha» deb 1 ga tushirilmaydi:
-    # qo'lyozmada OCR xatosi ko'p, shuning uchun faqat aniqlangan xatoga ball
-    # tushiriladi. «Qismlar» esa matnda uch qism haqiqatan bo'lsa 2 oladi —
-    # buning uchun AI'ning «bo'limlar yo'q» degan xulosasi asos bo'lmaydi.
+    # «Qismlar» matnda uch qism haqiqatan bo'lsa 2 oladi — buning uchun
+    # AI'ning «bo'limlar yo'q» degan xulosasi asos bo'lmaydi.
     if not flags and sum(scores.values()) > 0:
         if words >= MIN_WORDS and all(sections.values()) and scores["qismlar"] < 2:
             scores["qismlar"] = 2
             notes["qismlar"] = ""
-        if from_image and words >= MIN_WORDS:
-            for key in ("imlo", "tinish", "qoshimchalar", "soz"):
-                if key not in faulted and scores[key] < 2:
-                    scores[key] = 2
-                    notes[key] = ""
         # «Shaxsiy fikr aniq ajratilmagan» degan izoh matnda «Mening
         # fikrimcha» bo'lsa asossiz: ikkala qarash ham, o'z munosabati ham bor.
         if (scores["qarashlar"] < 2 and _has_personal_view(text)
                 and _invalid_lowering("qarashlar", notes["qarashlar"])):
             scores["qarashlar"] = 2
             notes["qarashlar"] = ""
-        # Prompt talab qiladi: 1 yoki 0 faqat matndan keltirilgan parcha bilan
-        # tasdiqlangan kamchilik uchun. Model esa «ba'zi joylarda...»,
-        # «takrorlanadi» kabi umumiy gaplar bilan bandni tushiradi. Dalil
-        # bo'lmasa band 2 bo'ladi — asossiz past ball chiqmasin.
+        # Rasmiy ta'rifga zid tushirish («maqol yo'q», «manba yo'q») va
+        # matnda bir marta uchraydigan «takror» ayblovi qabul qilinmaydi.
         for key in _EVIDENCE_BANDS:
             if scores[key] >= 2:
                 continue
+            # Izohsiz qo'yilgan 0 ham asossiz: band nima uchun bajarilmagan
+            # deb hisoblangani ko'rsatilmagan bo'lsa, 0 qoldirilmaydi.
             if (_invalid_lowering(key, notes[key])
                     or _repeat_claim_unsupported(notes[key], text)
-                    or not _note_evidence(notes[key], text)):
+                    or (not notes[key].strip() and scores[key] == 0)):
                 scores[key] = 2
                 notes[key] = ""
-        # Qo'lyozmada bir-ikki xato butun bandni 0 qilmaydi: 0 — qoidalarga
-        # umuman rioya qilinmagan holat. Kam xato — 1 ball.
-        if from_image and words >= MIN_WORDS:
-            for key in ("imlo", "tinish"):
-                if scores[key] == 0 and counted.get(key, 0) <= 3:
-                    scores[key] = 1
-            for key in ("soz", "qoshimchalar"):
-                if scores[key] == 0 and counted.get(key, 0) <= 1:
-                    scores[key] = 1
+        total = sum(scores.values())
+    # Rasmiy mezon: imlo, tinish, qo'shimcha va so'z qo'llash bandlari xatolar
+    # SONI bo'yicha baholanadi, modelning taxminiy bahosi bilan emas.
+    if (not flags and words >= MIN_WORDS and isinstance(data.get("errors"), list)
+            and sum(scores.values()) > 0):
+        # Imlo va tinish to'liq rasmiy jadval bo'yicha (xatolar soni aniq),
+        # qo'shimcha va so'z qo'llashda esa modelning past bahosi saqlanadi:
+        # uslubiy tanlov har doim ham «xato» ro'yxatiga tushmaydi.
+        for key in ("imlo", "tinish"):
+            scores[key] = official_error_score(counted.get(key, 0))
+        for key in ("qoshimchalar", "soz"):
+            scores[key] = min(float(scores[key]), official_error_score(counted.get(key, 0)))
         total = sum(scores.values())
     # Ba'zi bandlar AI javobida umuman yo'q bo'lsa, ular 1 ball bilan
     # to'ldirildi — bu taxminiy, foydalanuvchi buni bilishi kerak.
@@ -1314,7 +1379,7 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     return {
         "scores": scores,
         "notes": notes,
-        "script": detect_script(text),
+        "script": script,
         "total": total,
         "max_total": MAX_TOTAL,
         "scale_75": to_scale_75(total),
@@ -1337,12 +1402,11 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
 
 def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
     """Rasmiy mezon asosidagi tekshirish topshirig'i."""
-    bands = "\n".join(f"- {key} ({band}): {name}" for band, (key, name) in
-                      enumerate(CRITERIA, 1))
+    bands = BAND_GUIDE
     retry_block = (
         "QAYTA BAHOLASH: oldingi javobda barcha bandlarga 0 qo'yilgan, bu rasmiy "
-        "qoidaga zid. Matnni qayta o'qib, har bir bandga 0, 1 yoki 2 dan mos "
-        "qiymat qo'ying.\n\n" if retry else ""
+        "qoidaga zid. Matnni qayta o'qib, har bir bandga 0, 0,5, 1, 1,5 yoki 2 dan "
+        "mos qiymat qo'ying.\n\n" if retry else ""
     )
     topic_block = (f"ESSE MAVZUSI / TOPSHIRIQ:\n\"\"\"\n{topic}\n\"\"\"\n\n"
                    if topic else
@@ -1354,14 +1418,24 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "belgilari imlo xatosi emas. Faqat yozuvchining haqiqiy imlo "
         "xatolarini ko'rsating.\n\n" if from_image else ""
     )
-    script_block = (
-        "ALIFBO: esse eski o'zbek (kirill) alifbosida yozilgan. Imlo va tinish "
-        "belgilarini kirill alifbosidagi o'zbek tili qoidalari bo'yicha baholang; "
-        "so'zlarni lotin harflariga o'girmang va alifbo tanlovini kamchilik deb "
-        "hisoblamang (buning uchun ball tushirmang).\n\n" if script == "cyrillic"
-        else "ALIFBO: esse lotin yozuvidagi o'zbek alifbosida yozilgan. Imlo va "
-             "tinish belgilarini shu alifbo qoidalari bo'yicha baholang.\n\n"
-    )
+    if script == "cyrillic" and cyrillic_ratio(text) >= FULL_CYRILLIC_RATIO:
+        script_block = (
+            "ALIFBO: esse to'liq kirill alifbosida yozilgan. Rasmiy qoidaga ko'ra "
+            "bunday ish tekshirilmaydi va 0 ball bilan baholanadi. Baribir 12 bandni "
+            "to'ldiring, lekin buni hisobotda aks ettiring.\n\n"
+        )
+    elif script == "cyrillic":
+        script_block = (
+            "ALIFBO: matnda kirill harflari aralashgan. Lotin matni ichida kirill "
+            "alifbosida yozilgan so'z yoki harf rasmiy qoidaga ko'ra imloviy xato "
+            "hisoblanadi.\n\n"
+        )
+    else:
+        script_block = (
+            "ALIFBO: esse lotin yozuvidagi o'zbek alifbosida yozilgan. Imlo va "
+            "tinish belgilarini shu alifbo qoidalari bo'yicha baholang. Lotin matni "
+            "ichida kirill harfi yoki kirill so'zi uchrasa — imloviy xato.\n\n"
+        )
     detected, para_count = detect_sections(text, loose=from_image)
     structure_block = (
         "MATN TUZILISHI (avtomatik aniqlandi — shu ma'lumotga tayaning):\n"
@@ -1379,11 +1453,13 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "har bir xatboshini, kirish va xulosani alohida belgilang; shundan keyingina "
         "12 ta bandni birma-bir baholang.\n\n"
         f"{structure_block}"
-        "RASMIY MEZON — 12 ta band, HAR BIRIGA FAQAT 0, 1 yoki 2 ball:\n"
+        "RASMIY MEZON — 12 ta band, HAR BIRIGA FAQAT 0, 0,5, 1, 1,5 yoki 2 ball:\n"
         f"{bands}\n\n"
-        "Ball qo'yish tartibi:\n"
+        "Ball qo'yish tartibi (yarim ball ham mumkin):\n"
         "- 2 — talab to'liq bajarilgan;\n"
-        "- 1 — qisman bajarilgan (ayrim kamchiliklar bor);\n"
+        "- 1,5 — deyarli bajarilgan, kichik kamchilik;\n"
+        "- 1 — qisman bajarilgan;\n"
+        "- 0,5 — juda kam bajarilgan;\n"
         "- 0 — bajarilmagan.\n\n"
         "Muhim: quyidagi JSON sxemasidagi 0 lar — shunchaki namuna, ularni nusxa "
         "ko'chirmang. Har bir bandni matnga qarab baholang. Matn mavjud bo'lsa, "
@@ -1393,20 +1469,15 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "imlo, tinish, qoshimchalar, soz, paremiya, adabiy) bo'lishi shart. "
         "Bittasini ham tashlab ketmang va kalit nomlarini o'zgartirmang; "
         "\"notes\" da ham shu 12 band uchun izoh yozing.\n\n"
-        "Adolatli baholang: 0 faqat band umuman bajarilmagan bo'lsa qo'yiladi. "
-        "Imlo bo'yicha xato ko'rsatmagan bo'lsangiz, imlo 0 bo'lmaydi; tinish "
-        "belgilari to'g'ri qo'llangan bo'lsa, tinish 0 bo'lmaydi; matnda atama "
-        "yoki tasviriy ifoda bo'lsa, paremiya 0 bo'lmaydi. O'rtacha, lekin "
-        "yaroqli ish odatda 1 ball oladi.\n\n"
-        "BALLARNI ADOLATLI QO'YING: yaxshi yozilgan esse (aniq kirish, mantiqiy "
-        "asosiy qism, xulosa, dalillar va shaxsiy fikr) odatda har bir bandda 2 ball "
-        "oladi. 1 ball — faqat izohda aniq aytilgan va matndan parcha bilan "
-        "tasdiqlangan kamchilik bo'lsa. Xato ro'yxatida ko'rsatilmagan band uchun "
-        "ballni tushirmang: imlo/tinish/qo'shimcha/so'z bo'yicha xato keltirmagan "
-        "bo'lsangiz, o'sha bandga 2 qo'ying. 1 yoki 0 qo'ysangiz, izohda matndan "
-        "aniq parcha keltiring; parcha keltira olmasangiz — 2 qo'ying. "
-        "Tuzilma va so'zlar soni yuqorida "
-        "berilgan; ularga zid xulosa yozmang (masalan «kirish yo'q», «reja yo'q»).\n\n"
+        "Adolatli baholang: ball bandning rasmiy ta'rifiga qarab qo'yiladi. "
+        "Imlo, tinish, qo'shimcha va so'z qo'llash bandlarida ball faqat xatolar "
+        "sonidan kelib chiqadi: 0 xato — 2; 1-2 — 1,5; 3-4 — 1; 5-6 — 0,5; "
+        "7 va undan ko'p — 0. Shu sababli har bir haqiqiy xatoni ro'yxatda "
+        "ko'rsating; xato bo'lmasa 2 qo'ying.\n\n"
+        "BALLARNI OSHIRIB YUBORMANG: 2 faqat rasmiy ta'rifga to'liq mos bo'lsa "
+        "qo'yiladi. 1,5 yoki 1 qo'ysangiz, izohda matndan aniq parcha yoki xato "
+        "sonini ko'rsating. Tuzilma va so'zlar soni yuqorida berilgan; ularga zid "
+        "xulosa yozmang (masalan «kirish yo'q», «reja yo'q»).\n\n"
         f"{retry_block}"
         f"{ocr_block}"
         f"{script_block}"
@@ -1420,8 +1491,9 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         f"joyda takrorlansa — bitta xato; quote — matndagi aniq parcha; eng ko'pi "
         f"bilan {MAX_ERRORS} ta aniq xato ko'rsatiladi.\n\n"
         "Rasmiy talablar (buzilishi ballni tushiradi):\n"
-        "- esse o'zbek tilida yoziladi; lotin yoki kirill alifbosi — ikkalasi ham "
-        "qabul qilinadi, alifbo tanlovi kamchilik emas;\n"
+        "- esse lotin yozuviga asoslangan o'zbek alifbosida yoziladi; to'liq "
+        "kirill alifbosidagi ish tekshirilmaydi — 0 ball; lotin matni ichidagi "
+        "kirill so'zlari imloviy xato;\n"
         "- uslub publitsistik (argumentli, munozarali) bo'ladi;\n"
         "- kirish, asosiy qism va xulosa bo'ladi;\n"
         "- reja va epigraf yozilmaydi — matnda bo'lsa, has_plan/has_epigraph ni true "
@@ -1440,7 +1512,7 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "bo'lsa — 2.\n\n"
         "Istisno qoidalar (o'zingiz qo'llamang, faqat hisobga oling): 100 so'zdan kam — "
         "2 ball, mavzuga mos emas — 2 ball, ko'chirilgan — 2 ball; faqat kirish "
-        "yozilgan — 0 ball.\n\n"
+        "yozilgan — 0 ball; to'liq kirill alifbosida — 0 ball.\n\n"
         f"{topic_block}"
         "Javob faqat shu JSON sxemasida bo'lsin (boshqa matn yozmang):\n"
         "{\n"
@@ -1474,8 +1546,8 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     import ai_api
     system = (
         "Siz ona tili va adabiyot fanidan yozma ishni baholovchi ekspertsiz. "
-        "Faqat JSON obyekt qaytarasiz, ballarni 0, 1 yoki 2 dan boshqa qiymatda "
-        "bermaysiz."
+        "Faqat JSON obyekt qaytarasiz, ballarni 0, 0.5, 1, 1.5 yoki 2 dan boshqa "
+        "qiymatda bermaysiz."
     )
     prompt = build_prompt(body, topic, lang, retry, from_image=from_image)
     raw = ""
@@ -1511,7 +1583,7 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     # keladi, shuning uchun faqat baholarni so'rab ko'ramiz.
     compact = (
         "Faqat JSON qaytaring, izoh va boshqa matn yozmang."
-        " Ballarni 0, 1 yoki 2 qilib bering; 12 ta bandning hammasini yozing.\n"
+        " Ballarni 0, 0.5, 1, 1.5 yoki 2 qilib bering; 12 ta bandning hammasini yozing.\n"
         '{"scores": {"uslub": 0, "qarashlar": 0, "dalillar": 0, "qismlar": 0, '
         '"mantiq": 0, "izchillik": 0, "imlo": 0, "tinish": 0, "qoshimchalar": 0, '
         '"soz": 0, "paremiya": 0, "adabiy": 0}, '
@@ -1555,7 +1627,7 @@ def _merge_reports(first, second):
 
 def _unscored(report):
     """Matn yaroqli, lekin AI barcha bandlarga 0 qo'ygan — ishonchsiz natija."""
-    return (int(report.get("total") or 0) == 0
+    return (float(report.get("total") or 0) == 0
             and not report.get("flags")
             and int(report.get("word_count") or 0) >= MIN_WORDS)
 
@@ -1642,7 +1714,7 @@ def format_report(report, lang="uz"):
         return not_graded_text(report, lang)
     percent = int(round(100.0 * report["total"] / MAX_TOTAL))
     lines = [info["title"], ""]
-    lines.append(f"📊 {info['total']}: {report['total']}/{MAX_TOTAL} ball ({percent}%)")
+    lines.append(f"📊 {info['total']}: {_fmt(report['total'])}/{MAX_TOTAL} ball ({percent}%)")
     lines.append(f"📐 {info['scale']}: {report.get('scale_75', to_scale_75(report['total']))}/{SCALE_MAX} ball")
     lines.append(f"📄 {info['words']}: {report['word_count']} ({info['required']})")
     if report.get("topic"):
@@ -1664,7 +1736,7 @@ def format_report(report, lang="uz"):
     lines.append("")
     lines.append(f"📌 {info['criteria']}:")
     for band, key in enumerate(CRITERIA_KEYS, 1):
-        lines.append(f"   {band}. {info['crit'][key]} — {report['scores'][key]}/2")
+        lines.append(f"   {band}. {info['crit'][key]} — {_fmt(report['scores'][key])}/2")
         note = (report.get("notes") or {}).get(key)
         if note:
             lines.append(f"      {note}")
@@ -1708,7 +1780,7 @@ def criteria_payload(report, lang="uz"):
             "band": band,
             "key": key,
             "name": info["crit"].get(key, key),
-            "score": int((report.get("scores") or {}).get(key, 0)),
+            "score": float((report.get("scores") or {}).get(key, 0) or 0),
             "max": MAX_PER_BAND,
             "note": str((report.get("notes") or {}).get(key) or ""),
         })
@@ -1718,7 +1790,7 @@ def criteria_payload(report, lang="uz"):
 def report_payload(report, lang="uz"):
     """Hisobotni Mini App uchun to'liq JSON lug'atiga aylantiradi."""
     info = labels(lang)
-    total = int(report.get("total") or 0)
+    total = float(report.get("total") or 0)
     return {
         "total": total,
         "max_total": MAX_TOTAL,

@@ -874,7 +874,7 @@ function renderCheckReport(report){
   const flags = (report.flags || []).map(item =>
     `<div class="field-note" style="color:var(--warn)">⚠️ ${esc(item.text)}</div>`).join("");
   const criteria = (report.criteria || []).map(item =>
-    `<div class="kv"><span>${item.band}. ${esc(item.name)}</span><b>${item.score}/${item.max}</b></div>`
+    `<div class="kv"><span>${item.band}. ${esc(item.name)}</span><b>${String(item.score).replace('.', ',')}/${item.max}</b></div>`
     + (item.note ? `<div class="field-note">${esc(item.note)}</div>` : "")).join("");
   const errors = (report.errors || []).length
     ? report.errors.map((item, index) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
@@ -886,7 +886,7 @@ function renderCheckReport(report){
   app.innerHTML = `<div class="wrap">
     <div class="head"><button class="back" id="back">‹</button><h1>📝 ${esc(t("checkTitle"))}</h1></div>
     <div class="card center" style="padding:20px 16px">
-      <div style="font-size:40px;font-weight:800;line-height:1.1">${report.total}/${report.max_total}</div>
+      <div style="font-size:40px;font-weight:800;line-height:1.1">${String(report.total).replace('.', ',')}/${report.max_total}</div>
       <div class="muted">${esc(L.total || "")} · ${report.percent}%</div>
       <div class="badge" style="margin-top:8px">${esc(L.scale || "")}: ${report.scale_75}/${report.max_scale}</div>
     </div>
