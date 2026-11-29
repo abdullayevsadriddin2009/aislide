@@ -1200,6 +1200,45 @@ def official_error_score(count):
     return 0.0
 
 
+# Izohda aytilgan xatolar soni: «7 dan ortiq», «3-4 ta imlo xatosi»,
+# «more than 7 errors», «более 7 ошибок» kabi iboralar.
+_CLAIM_RE = re.compile(
+    r"(\d+)\s*(?:[-–—]\s*(\d+))?\s*(?:dan|ta|tadan)?\s*"
+    r"(?:ortiq|or more|\+|и более)?\s*(?:ta\s*)?"
+    r"(?:imlo|tinish|qo[’']shimcha|so[’']z\s*qo[’']llash|xato|errors?|ошиб|орфограф|пунктуац|аффикс|лексик|словоупотреб)",
+    re.IGNORECASE,
+)
+# Son oldidan keladigan shakl: «more than 7 errors», «более 7 ошибок».
+_CLAIM_PREFIX_RE = re.compile(
+    r"(?:more than|over|более|свыше)\s*(\d+)\s*"
+    r"(?:ta\s*)?(?:errors?|ошиб\w*|xato\w*)",
+    re.IGNORECASE,
+)
+
+
+def claimed_error_count(note):
+    """Izohda ko'rsatilgan xatolar soni (eng kichik ishonchli qiymat).
+
+    Model ba'zan ro'yxatda hamma xatoni ko'rsatmaydi, lekin izohida sonini
+    yozadi («7 dan ortiq imlo xatosi»). Bunday holatda ball izohdagi songa
+    mos bo'lishi kerak — aks holda 7+ xatoga 2 ball qo'yilib qoladi.
+    """
+    # Matn tekislanadi, lekin «3-4» kabi oraliq saqlanadi (_flat_text uni
+    # «34» ga aylantirib yuboradi).
+    text = re.sub(r"\s+", " ", str(note or "")).strip()
+    if not text:
+        return 0
+    best = 0
+    for pattern in (_CLAIM_RE, _CLAIM_PREFIX_RE):
+        for match in pattern.finditer(text):
+            try:
+                first = int(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            best = max(best, first)
+    return best
+
+
 def to_scale_75(total):
     """Rasmiy jadval bo'yicha 24 ballik natijani 75 ballik shkalaga o'tkazadi.
 
@@ -1374,13 +1413,18 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # SONI bo'yicha baholanadi, modelning taxminiy bahosi bilan emas.
     if (not flags and words >= MIN_WORDS and isinstance(data.get("errors"), list)
             and sum(scores.values()) > 0):
-        # Imlo va tinish to'liq rasmiy jadval bo'yicha (xatolar soni aniq),
-        # qo'shimcha va so'z qo'llashda esa modelning past bahosi saqlanadi:
-        # uslubiy tanlov har doim ham «xato» ro'yxatiga tushmaydi.
+        # Imlo va tinish to'liq rasmiy jadval bo'yicha. Ro'yxatga tushmagan,
+        # lekin izohda aytilgan xatolar ham hisobga olinadi: «7 dan ortiq
+        # xato» deb yozilgan bandga 2 ball qo'yilib qolmasin.
+        effective = {}
+        for key in ("imlo", "tinish", "qoshimchalar", "soz"):
+            effective[key] = max(counted.get(key, 0), claimed_error_count(notes[key]))
         for key in ("imlo", "tinish"):
-            scores[key] = official_error_score(counted.get(key, 0))
+            scores[key] = official_error_score(effective[key])
+        # Qo'shimcha va so'z qo'llashda modelning past bahosi saqlanadi:
+        # uslubiy tanlov har doim ham «xato» ro'yxatiga tushmaydi.
         for key in ("qoshimchalar", "soz"):
-            scores[key] = min(float(scores[key]), official_error_score(counted.get(key, 0)))
+            scores[key] = min(float(scores[key]), official_error_score(effective[key]))
         total = sum(scores.values())
     # Ba'zi bandlar AI javobida umuman yo'q bo'lsa, ular 1 ball bilan
     # to'ldirildi — bu taxminiy, foydalanuvchi buni bilishi kerak.
@@ -1491,7 +1535,8 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "Imlo, tinish, qo'shimcha va so'z qo'llash bandlarida ball faqat xatolar "
         "sonidan kelib chiqadi: 0 xato — 2; 1-2 — 1,5; 3-4 — 1; 5-6 — 0,5; "
         "7 va undan ko'p — 0. Shu sababli har bir haqiqiy xatoni ro'yxatda "
-        "ko'rsating; xato bo'lmasa 2 qo'ying.\n\n"
+        "ko'rsating; xato bo'lmasa 2 qo'ying. Izohda xatolar sonini yozsangiz, "
+        "ro'yxatdagi xatolar soni ham shu songa mos bo'lsin.\n\n"
         "BALLARNI OSHIRIB YUBORMANG: 2 faqat rasmiy ta'rifga to'liq mos bo'lsa "
         "qo'yiladi. 1,5 yoki 1 qo'ysangiz, izohda matndan aniq parcha yoki xato "
         "sonini ko'rsating. Tuzilma va so'zlar soni yuqorida berilgan; ularga zid "

@@ -92,6 +92,27 @@ class EssayCheckerTest(unittest.TestCase):
         for band, key in enumerate(ec.CRITERIA_KEYS, 1):
             self.assertIn(f"{band}. {crit[key]} — 2/2", body)
 
+    def test_claimed_error_count_reads_notes_in_three_languages(self):
+        self.assertEqual(ec.claimed_error_count("7 dan ortiq imlo xatosi bor"), 7)
+        self.assertEqual(ec.claimed_error_count("3-4 ta tinish xatosi"), 3)
+        self.assertEqual(ec.claimed_error_count("более 7 ошибок"), 7)
+        self.assertEqual(ec.claimed_error_count("more than 7 errors"), 7)
+        # Xatoga aloqasi yo'q sonlar hisobga olinmaydi.
+        self.assertEqual(ec.claimed_error_count("100 so'zdan kam"), 0)
+        self.assertEqual(ec.claimed_error_count("12 mezon bo'yicha"), 0)
+
+    def test_note_claiming_more_errors_lowers_the_band(self):
+        """«7 dan ortiq xato» izohli band 2 ball bo'lib qolmasligi kerak."""
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        data = {"scores": scores, "errors": [],
+                "notes": {"imlo": "3-4 ta imlo xatosi aniqlandi.",
+                          "tinish": "Tinish belgilari noto'g'ri, 7 dan ortiq xato.",
+                          "soz": "So'z qo'llashda 7 dan ortiq xato bor."}}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertEqual(report["scores"]["imlo"], 1)
+        self.assertEqual(report["scores"]["tinish"], 0)
+        self.assertEqual(report["scores"]["soz"], 0)
+
     def test_band_scores_are_clamped_to_official_range(self):
         report = ec.normalize_report({"scores": {"imlo": 7, "tinish": -3}}, LONG_TEXT, "uz")
         self.assertEqual(report["scores"]["imlo"], 2)
