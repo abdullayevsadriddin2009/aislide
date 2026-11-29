@@ -3,6 +3,7 @@ import io
 import json
 import time
 import unittest
+from unittest import mock
 
 import ai_api
 import essay_checker as ec
@@ -144,16 +145,16 @@ class EssayCheckerTest(unittest.TestCase):
     def test_fake_errors_are_dropped(self):
         # AI to'g'ri so'zni «xato» deb, tuzatish o'rniga o'sha so'zni qaytargan.
         text = ("Insho mavzusida ta'lim tizimi haqida yozildi. "
-                "Universitetlari bugun keng imkoniyat yaratmoqda. ") * 8
+                "Universitetlari bugun keng imkoniyat yaratmoqda. Tobiiyki. ") * 8
         report = self._report({"errors": [
             {"quote": "Insho", "fix": "Insho", "type": "imlo"},
             {"quote": "universitetlari", "fix": "universitetlari → universitetlari",
              "type": "imlo"},
             {"quote": "ta'lim", "fix": "to'g'ri yozilishi kerak", "type": "imlo"},
-            {"quote": "universitetlari", "fix": "universitetlarida", "type": "imlo"},
+            {"quote": "Tobiiyki", "fix": "Tabiiyki", "type": "imlo"},
         ]}, text=text)
         self.assertEqual(len(report["errors"]), 1)
-        self.assertEqual(report["errors"][0]["fix"], "universitetlarida")
+        self.assertEqual(report["errors"][0]["fix"], "Tabiiyki")
 
     def test_ocr_continuation_does_not_repeat_text(self):
         head = "Birinchi xatbosh. Ikkinchi jumla shu yerda boshlanadi"
@@ -359,6 +360,79 @@ class EssayCheckerTest(unittest.TestCase):
     def test_labels_fallback_for_unknown_language(self):
         self.assertEqual(ec.labels("de")["total"], "Total")
 
+    def test_explanation_as_fix_is_not_an_error(self):
+        """«asrash (to'g'ri: ...)» kabi izoh tuzatish emas — so'z xato emas."""
+        self.assertTrue(ec._explanation_fix("asrashi (to'g'ri: asrash)"))
+        self.assertTrue(ec._explanation_fix("inshootlar (kontekstga mos emas, ehtimol 'ishlar')"))
+        self.assertFalse(ec._explanation_fix("Tabiiyki"))
+
+    def test_suffix_only_change_is_not_a_spelling_error(self):
+        """To'g'ri so'zning boshqa shakli imlo xatosi sifatida sanalmaydi."""
+        self.assertTrue(ec._suffix_only_change("ko'kalamzorlar", "ko'kalamzorliklar"))
+        self.assertTrue(ec._suffix_only_change("asrashi", "asrash"))
+        self.assertFalse(ec._suffix_only_change("Tobiiyki", "Tabiiyki"))
+        self.assertFalse(ec._suffix_only_change("Xoriy", "Xorijiy"))
+
+    def test_report_drops_explained_and_suffix_only_corrections(self):
+        text = ("Ekologiya juda muhim. Ko'kalamzorlar va inshootlar bor. "
+                "Tobiiyki, asrashi kerak. " * 20)
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS}, "errors": [
+            {"quote": "asrashi", "fix": "asrashi (to'g'ri: asrash)", "type": "imlo"},
+            {"quote": "ko'kalamzorlar", "fix": "ko'kalamzorliklar", "type": "imlo"},
+            {"quote": "inshootlar", "fix": "inshootlar (kontekstga mos emas)", "type": "soz"},
+            {"quote": "Tobiiyki", "fix": "Tabiiyki", "type": "imlo"},
+        ]}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual([item["quote"] for item in report["errors"]], ["Tobiiyki"])
+        self.assertEqual(report["scores"]["imlo"], 1.5)
+
+    def test_struck_out_fragment_is_not_part_of_the_text(self):
+        """Ustidan chizilgan so'z — o'chirilgan: xato sifatida baholanmaydi."""
+        self.assertEqual(ec._strip_struck("Salom ~~xato so'z~~ dunyo"), "Salom dunyo")
+        self.assertEqual(ec._strip_struck("Bir ~~eski gap\nkeyingi qator~~ ikki"), "Bir ikki")
+
+    def test_docx_struck_run_is_skipped(self):
+        from docx import Document
+        document = Document()
+        paragraph = document.add_paragraph()
+        paragraph.add_run("To'g'ri ")
+        struck = paragraph.add_run("xato")
+        struck.font.strike = True
+        paragraph.add_run(" matn")
+        buffer = io.BytesIO()
+        document.save(buffer)
+        text = ec.extract_docx_text(buffer.getvalue())
+        self.assertEqual(text.strip(), "To'g'ri  matn")
+        self.assertNotIn("xato", text)
+
+    def test_sideways_photo_is_read_after_rotation(self):
+        """Yon yotgan suratda matn kam chiqsa, rasm burib qayta o'qiladi."""
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.new("RGB", (300, 200), "white").save(buffer, format="JPEG")
+        jpeg = buffer.getvalue()
+        long_text = " ".join(["ekologiya muhim masala"] * 40)
+        seen = []
+
+        async def fake_read(row, model, data, mime, prompt):
+            seen.append(data)
+            return "Qisqa matn" if len(seen) == 1 else long_text
+
+        row = {"name": "g", "provider": "google", "api_key": "k",
+               "base_url": "https://generativelanguage.googleapis.com/v1beta",
+               "models": "gemini-2.5-flash"}
+        with mock.patch.object(ec.ai_pool, "keys", return_value=[row]), \
+                mock.patch.object(ec, "_live_vision_models",
+                                  mock.AsyncMock(return_value=[])), \
+                mock.patch.object(ec, "_order_models", return_value=["gemini-2.5-flash"]), \
+                mock.patch.object(ec, "prepare_image", return_value=(jpeg, "image/jpeg")), \
+                mock.patch.object(ec, "_read_full_page", fake_read):
+            text = asyncio.run(ec.ocr_image(b"rotation-test-" + bytes(str(time.time()), "ascii")))
+
+        self.assertIn("ekologiya", text)
+        self.assertEqual(len(seen), 2)
+        self.assertNotEqual(seen[0], seen[1])
+
     def test_ocr_line_breaks_are_joined(self):
         raw = "Yangi Oʻzbe-\nkiston nashri, maʼlumot-\nlariga ko'ra"
         self.assertEqual(ec.clean_ocr_text(raw),
@@ -373,8 +447,9 @@ class EssayCheckerTest(unittest.TestCase):
                   "qoshimchalar": 0, "soz": 0, "paremiya": 0, "adabiy": 0}
         data = {"scores": scores,
                 "sections": {"kirish": True, "asosiy": True, "xulosa": True},
-                "errors": [{"quote": "tizimi", "fix": "tizim", "type": "imlo"}]}
-        image = ec.normalize_report(data, LONG_TEXT, "uz", "AI", from_image=True)
+                "errors": [{"quote": "Tobiiyki", "fix": "Tabiiyki", "type": "imlo"}]}
+        text = LONG_TEXT + " Tobiiyki"
+        image = ec.normalize_report(data, text, "uz", "AI", from_image=True)
         # Bitta xato — rasmiy jadval bo'yicha 1,5 ball.
         self.assertEqual(image["scores"]["imlo"], 1.5)
         self.assertEqual(image["scores"]["tinish"], 2)    # xato ko'rsatilmagan
@@ -382,7 +457,7 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertGreater(image["total"], 5)
         # Matn faylida ham ball xatolar sonidan hisoblanadi: tinish xatosi
         # ko'rsatilmagan — 2, imlo esa bitta xato bilan 1,5.
-        plain = ec.normalize_report(data, LONG_TEXT, "uz", "AI")
+        plain = ec.normalize_report(data, text, "uz", "AI")
         self.assertEqual(plain["scores"]["tinish"], 2)
         self.assertEqual(plain["scores"]["imlo"], 1.5)
 
@@ -405,10 +480,10 @@ class EssayCheckerTest(unittest.TestCase):
         """OCR xatosi/to'qib chiqarilgan so'z «xato» sifatida hisoblanmasin."""
         data = {"scores": {key: 1 for key in ec.CRITERIA_KEYS},
                 "errors": [{"quote": "xamonaviy", "fix": "zamonaviy", "type": "imlo"},
-                           {"quote": "tizimi", "fix": "tizim", "type": "imlo"}]}
-        report = ec.normalize_report(data, LONG_TEXT, "uz")
+                           {"quote": "Tobiiyki", "fix": "Tabiiyki", "type": "imlo"}]}
+        report = ec.normalize_report(data, LONG_TEXT + " Tobiiyki", "uz")
         self.assertEqual(len(report["errors"]), 1)
-        self.assertEqual(report["errors"][0]["quote"], "tizimi")
+        self.assertEqual(report["errors"][0]["quote"], "Tobiiyki")
 
     def test_line_break_hyphen_is_not_a_punctuation_error(self):
         """«standart--larga» — qator oxiridagi ko'chirish chizig'i, tinish xatosi emas."""

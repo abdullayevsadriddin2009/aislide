@@ -272,15 +272,35 @@ def _fmt(value):
 
 
 # ===== Matn ajratish =====
+def _docx_paragraph_text(paragraph):
+    """Paragraf matni, ustidan chizilgan (o'chirilgan) bo'laklarsiz.
+
+    Word'da chizilgan so'z — muallifning tuzatishi; u matnda qolmagan
+    hisoblanadi va imlo xatosi sifatida baholanmaydi.
+    """
+    runs = list(getattr(paragraph, "runs", []) or [])
+    if not runs:
+        return paragraph.text
+    parts = []
+    for run in runs:
+        font = run.font
+        if font is not None and (font.strike or font.double_strike):
+            continue
+        if run.text:
+            parts.append(run.text)
+    return "".join(parts)
+
+
 def extract_docx_text(data):
-    """DOCX fayldan matn: paragraflar va jadvallar."""
+    """DOCX fayldan matn: paragraflar va jadvallar (chizilganlarsiz)."""
     from docx import Document
     document = Document(io.BytesIO(data))
-    parts = [p.text for p in document.paragraphs]
+    parts = [_docx_paragraph_text(p) for p in document.paragraphs]
     for table in document.tables:
         for row in table.rows:
             for cell in row.cells:
-                parts.append(cell.text)
+                for paragraph in cell.paragraphs:
+                    parts.append(_docx_paragraph_text(paragraph))
     return "\n".join(part for part in parts if part and part.strip())
 
 
@@ -540,7 +560,12 @@ OCR_PROMPT = (
     "ш, ч, нг harflari. Hech bir harfni tushirib qoldirmang va alifboni almashtirmang.\n"
     "- Daftar chizig'iga yozilgan mayda harflarni ham o'qing; qator chetidagi, "
     "sarlavha va sana kabi yozuvlarni ham qo'shing.\n"
-    "- So'z chizilgan yoki ustidan tuzatilgan bo'lsa, oxirgi (tuzatilgan) variantni yozing.\n"
+    "- Ustidan chizilgan (bekor qilingan) so'z yoki gapni matnga QO'SHMANG: "
+    "yozuvchi uni o'chirgan, u xato sifatida hisoblanmaydi. Agar chizilgan so'z "
+    "yoniga tuzatilgan variant yozilgan bo'lsa, faqat tuzatilgan variantni yozing. "
+    "Chizilganini baribir yozsangiz, ~~so'z~~ ko'rinishida belgilang.\n"
+    "- Rasm yon tomonga yoki teskari (180°) olingan bo'lishi mumkin: matnni "
+    "to'g'ri o'qib, odatdagi tartibda yozing.\n"
     "- Har bir so'zni qator kontekstida tekshiring: o'qilgan so'z o'zbek tilida "
     "mantiqiy bo'lmasa, uni qayta o'qing (masalan «bormoqda» ni «mogda» deb "
     "yozmang). o', g', sh, ch, ng birikmalari va nuqtali harflarni aniq ajrating.\n"
@@ -569,6 +594,12 @@ def prepare_image(data):
         from PIL import Image, ImageOps
         with Image.open(io.BytesIO(data)) as source:
             source.load()
+            # Telefon EXIF'da burilishni saqlaydi: uni qo'llamasak, sahifa
+            # yon tomonga yotgan holda modelga yuboriladi.
+            try:
+                source = ImageOps.exif_transpose(source)
+            except Exception:
+                pass
             image = source.convert("RGB")
             longest = max(image.size)
             if longest > MAX_IMAGE_SIDE:
@@ -743,6 +774,29 @@ async def _read_full_page(row, model, data, mime, prompt):
     return text
 
 
+# Ustidan chizilgan (o'chirilgan) bo'lak: OCR uni ~~...~~ ichida belgilaydi.
+_STRUCK_RE = re.compile(r"~~.+?~~", re.DOTALL)
+
+
+def _strip_struck(text):
+    """Matndan chizilgan (bekor qilingan) bo'laklarni olib tashlaydi."""
+    cleaned = _STRUCK_RE.sub(" ", str(text or ""))
+    return re.sub(r"[ \t]+", " ", cleaned).strip()
+
+
+def _rotate_image(data, angle):
+    """Tayyorlangan JPEG'ni 90/180/270° ga buradi (yon yotgan surat uchun)."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as source:
+            rotated = source.rotate(-angle, expand=True)
+            buffer = io.BytesIO()
+            rotated.convert("RGB").save(buffer, format="JPEG", quality=92, optimize=True)
+        return buffer.getvalue()
+    except Exception:
+        return None
+
+
 async def _live_vision_models(row):
     """Google kalitining jonli model ro'yxati (nomi eskirgan bo'lsa ham).
 
@@ -847,6 +901,7 @@ async def ocr_image(image_data, lang="uz"):
     rows = _prefer_last_model(rows)
     data, mime = prepare_image(image_data)
     best = ""
+    best_row, best_model = None, ""
     # Har bir kalitdagi barcha Google kalitlarini sinaymiz, lekin jami urinish
     # byudjeti cheklangan: bitta sahifa uchun 5-6 ta so'rovdan ko'proq ketmaydi.
     budget = 6
@@ -863,9 +918,10 @@ async def ocr_image(image_data, lang="uz"):
             budget -= 1
             async with _gate("ocr", OCR_CONCURRENCY):
                 text = await _read_full_page(row, model, data, mime, OCR_PROMPT)
-            text = clean_ocr_text(text)
+            text = _strip_struck(clean_ocr_text(text))
             if word_count(text) > word_count(best):
                 best = text
+                best_row, best_model = row, model
                 if word_count(best) >= MIN_OCR_WORDS:
                     _VISION_LAST["key"] = str(row.get("name") or "")
                     _VISION_LAST["model"] = model
@@ -874,6 +930,25 @@ async def ocr_image(image_data, lang="uz"):
                 return best
         if budget <= 0 or word_count(best) >= OCR_ENOUGH_WORDS:
             break
+    # Sahifa yon yotgan yoki teskari bo'lsa, model matnni deyarli o'qimaydi.
+    # Shunda ishlagan model bilan rasmni burab qayta o'qiymiz.
+    if best_row and word_count(best) < MIN_OCR_WORDS:
+        for angle in (90, 270, 180):
+            if _vision_skipped(best_row, best_model):
+                break
+            rotated = _rotate_image(data, angle)
+            if not rotated:
+                break
+            async with _gate("ocr", OCR_CONCURRENCY):
+                text = await _read_full_page(best_row, best_model, rotated,
+                                             "image/jpeg", OCR_PROMPT)
+            text = _strip_struck(clean_ocr_text(text))
+            if word_count(text) > word_count(best):
+                best = text
+                print(f"[check] OCR {angle}° burilgan rasmda yaxshiroq: "
+                      f"{word_count(best)} so'z", flush=True)
+            if word_count(best) >= OCR_ENOUGH_WORDS:
+                break
     _ocr_cache_put(cache_key, best)
     return best
 
@@ -998,6 +1073,78 @@ def _is_fake_error(quote, fix):
 # so'zni xato deb ko'rsatgan — bunday yozuv hisobotga ham, ballga ham
 # ta'sir qilmasligi kerak.
 _FOREIGN_LETTER_RE = re.compile(r"[ğəıöüşçâêîôûñ]")
+
+
+# Model ba'zan tuzatish o'rniga izoh yozadi: «asrashi (to'g'ri: asrash)»,
+# «inshootlar (kontekstga mos emas...)». Bu tuzatish emas — so'z xato emas.
+_EXPLANATION_WORDS = ("ehtimol", "kontekst", "to'g'ri:", "to‘g‘ri:", "ya'ni",
+                      "ya’ni", "masalan", "izoh", "taklif")
+
+
+def _explanation_fix(fix):
+    """Tuzatish o'rniga izoh/qavs yozilganini aniqlaydi."""
+    text = str(fix or "").strip()
+    if not text:
+        return False
+    if "(" in text or ")" in text:
+        return True
+    low = text.casefold()
+    return any(word in low for word in _EXPLANATION_WORDS)
+
+
+_LETTERS_RE = re.compile(r"[^\w]+", re.UNICODE)
+
+# So'z oxiridan ketma-ket olinadigan qo'shimcha bo'laklari. Ikki yozilish shu
+# bo'laklarni olib tashlaganda bir xil o'zakka kelsa — bu imlo xatosi emas,
+# so'zning boshqa shakli.
+_UZ_SUFFIX_PIECES = (
+    "larimiz", "laringiz", "liklari", "liklar", "lari", "leri", "lar", "ler",
+    "lik", "liq", "ning", "niki", "imiz", "ingiz", "miz", "ngiz",
+    "dan", "den", "tan", "ten", "ga", "ka", "qa", "da", "de",
+    "ni", "si", "li", "gi", "ki", "qi", "di", "ti", "im", "ing",
+    "ng", "roq", "cha", "ish", "sh", "i", "m",
+)
+
+
+def _word_stems(word):
+    """So'zdan qo'shimchalarni olib tashlab hosil bo'ladigan o'zaklar."""
+    stems = {word}
+    frontier = [word]
+    for _ in range(3):
+        nxt = []
+        for item in frontier:
+            for piece in _UZ_SUFFIX_PIECES:
+                if item.endswith(piece) and len(item) - len(piece) >= 3:
+                    stem = item[:-len(piece)]
+                    if stem not in stems:
+                        stems.add(stem)
+                        nxt.append(stem)
+        frontier = nxt
+    return stems
+
+
+def _suffix_only_change(quote, fix):
+    """So'zning faqat qo'shimchasi o'zgargan bo'lsa — bu imlo xatosi emas.
+
+    «ko'kalamzorlar» → «ko'kalamzorliklar», «asrashi» → «asrash» kabi takliflar
+    so'zning boshqa shakli, xato yozilishi emas. Haqiqiy imlo xatosida o'zakning
+    harflari ham o'zgaradi (Tobiiyki → Tabiiyki, Xoriy → Xorijiy).
+    """
+    left = _LETTERS_RE.sub("", str(quote or "").casefold())
+    right = _LETTERS_RE.sub("", str(fix or "").casefold())
+    if not left or not right or left == right:
+        return False
+    shared = {stem for stem in _word_stems(left) & _word_stems(right) if len(stem) >= 4}
+    for stem in shared:
+        # Bir shakl o'zakning o'zi: «asrashi» → «asrash», «davlat» → «davlatlar».
+        if left == stem or right == stem:
+            return True
+        # Ikkala shaklda ham qo'shimcha bor, lekin yangi so'z yasovchi «lik/liq»
+        # qo'shilgan: «ko'kalamzorlar» → «ko'kalamzorliklar» — bu boshqa so'z.
+        tails = (left[len(stem):], right[len(stem):])
+        if any("lik" in tail or "liq" in tail for tail in tails):
+            return True
+    return False
 
 
 def _bad_correction(quote, fix, latin_text=False):
@@ -1338,6 +1485,10 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             continue
         kind = _flat_text(item.get("type") or "imlo")[:24] or "imlo"
         kind = _TYPE_ALIASES.get(kind, kind)
+        # Tuzatish o'rniga izoh yozilgan yoki faqat so'z oxiri o'zgargan bo'lsa,
+        # bu haqiqiy imlo xatosi emas — ro'yxatga ham, ballga ham kirmaydi.
+        if _explanation_fix(fix) or (kind == "imlo" and _suffix_only_change(quote, fix)):
+            continue
         if from_image and (_space_break_artifact(quote, fix)
                            or _merged_word_artifact(quote)):
             continue
@@ -1573,10 +1724,16 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "ortiqcha harf, qo'shimchaning noto'g'ri yozilishi, so'zning qo'shilib "
         "ketishi yoki ajralib ketishi. Har bir topilgan xatoni alohida yozing "
         "(bir xil xato bir necha joyda bo'lsa — bitta). Faqat haqiqiy xatoni "
-        "ko'rsating: to'g'ri yozilgan so'zni «xato» deb yozmang.\n\n"
+        "ko'rsating: to'g'ri yozilgan so'zni «xato» deb yozmang. Imlo bandida "
+        "faqat harf darajasidagi xato (harf almashinuvi, tushib qolgan yoki "
+        "ortiqcha harf) yoziladi; so'zning boshqa shakli (-lar, -lik, -ning) yoki "
+        "uslubiy tanlov imlo xatosi emas. Tuzatish maydoniga izoh emas, faqat "
+        "to'g'ri yozilgan so'zni yozing.\n\n"
         "Qat'iy qoidalar: matnda yo'q xatoni o'ylab topmang; bir xil xato bir necha "
         f"joyda takrorlansa — bitta xato; quote — matndagi aniq parcha; eng ko'pi "
-        f"bilan {MAX_ERRORS} ta aniq xato ko'rsatiladi.\n\n"
+        f"bilan {MAX_ERRORS} ta aniq xato ko'rsatiladi. Ustidan chizilgan so'z "
+        "yoki gap o'chirilgan hisoblanadi: uni xato sifatida ko'rsatmang va shu "
+        "sabab bilan ballni tushirmang.\n\n"
         "Rasmiy talablar (buzilishi ballni tushiradi):\n"
         "- esse lotin yozuviga asoslangan o'zbek alifbosida yoziladi; to'liq "
         "kirill alifbosidagi ish tekshirilmaydi — 0 ball; lotin matni ichidagi "
