@@ -118,7 +118,7 @@
   .loading{display:flex;flex-direction:column;align-items:center;padding:60px 0;color:var(--hint)}
   /* Rangli asosiy amallar: ikkala tugma yonma-yon */
   .hero{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 14px}
-  .tile{position:relative;overflow:hidden;border:0;border-radius:18px;padding:14px;min-height:112px;
+  .tile{position:relative;overflow:hidden;border:0;border-radius:18px;padding:14px;min-height:96px;
     display:flex;flex-direction:column;justify-content:space-between;gap:10px;color:#fff;text-align:left;
     font-family:inherit;cursor:pointer;box-shadow:0 10px 22px rgba(35,60,140,.18);transition:transform .12s}
   .tile:active{transform:scale(.97)}
@@ -492,9 +492,9 @@ function renderHome(){
   // Botdagi kabi ikkala asosiy amal yonma-yon va rangli.
   const hero = `<div class="hero">
       <button class="tile create" data-create="1"><span class="ti">🚀</span>
-        <span><b>${esc(t("createStart"))}</b><span>${esc(t("createSub"))}</span></span></button>
-      <button class="tile check" data-check="1"><span class="ti">📝</span>
-        <span><b>${esc(t("check"))}</b><span>${esc(t("checkSub"))}</span></span></button>
+        <b>${esc(t("createStart"))}</b></button>
+      <button class="tile check" data-check="1"><span class="ti">🔍</span>
+        <b>${esc(t("check"))}</b></button>
     </div>`;
   app.innerHTML = `<div class="wrap">${header()}
     ${hero}
