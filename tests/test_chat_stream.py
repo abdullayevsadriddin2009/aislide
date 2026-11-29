@@ -140,6 +140,33 @@ class StreamReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(answer)
         self.assertIn("muvaffaqiyatsiz", note.call_args[0][0])
 
+    async def test_key_without_models_uses_live_catalogue(self):
+        """HF yoki AI_MODEL=auto kalitida model nomi bo'lmasa ham chat ishlaydi."""
+        keys = [{"id": 7, "label": "hf", "provider": "huggingface",
+                 "api_key": "hf_x", "base_url": "https://router.huggingface.co/v1",
+                 "models": ""}]
+        models = [{"name": "m1", "active": 1, "is_default": 1}]
+        calls = []
+
+        async def fake_models(key):
+            return ["org/model:provider"]
+
+        async def fake_post(session, key, model, messages, temperature, max_tokens):
+            calls.append(model)
+            return 200, "javob", None
+
+        with mock.patch.object(ai_chat_stream.ai_pool, "keys", return_value=keys), \
+                mock.patch.object(ai_chat_stream.ai_pool, "models", return_value=models), \
+                mock.patch.object(ai_chat_stream.ai_pool, "mark_result"), \
+                mock.patch.object(ai_chat_stream.ai_pool, "note_error"), \
+                mock.patch.object(ai_chat_stream, "_live_models", fake_models), \
+                mock.patch.object(ai_chat_stream, "_post_openai", fake_post), \
+                mock.patch.object(ai_chat_stream.aiohttp, "ClientSession", return_value=_DummySession()):
+            answer = await ai_chat_stream.stream_reply("sys", "savol")
+
+        self.assertEqual(answer, "javob")
+        self.assertEqual(calls, ["org/model:provider"])
+
     async def test_no_keys_reports_clearly(self):
         with mock.patch.object(ai_chat_stream.ai_pool, "keys", return_value=[]), \
                 mock.patch.object(ai_chat_stream.ai_pool, "models", return_value=[]), \

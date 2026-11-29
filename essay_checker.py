@@ -743,6 +743,27 @@ async def _read_full_page(row, model, data, mime, prompt):
     return text
 
 
+async def _live_vision_models(row):
+    """Google kalitining jonli model ro'yxati (nomi eskirgan bo'lsa ham).
+
+    Qo'lyozma tekshiruvi faqat Google vision modellariga tayanadi. Ro'yxatda
+    endi mavjud bo'lmagan nom qolsa, OCR butunlay ishlamay qolardi — shuning
+    uchun avval provayder katalogidan haqiqiy flash modellari olinadi.
+    """
+    try:
+        import ai_api
+        ref = {
+            "name": row.get("name") or "Google",
+            "base_url": row.get("base_url") or "",
+            "api_key": row.get("api_key") or "",
+            "type": "google",
+            "models": [],
+        }
+        return await ai_api._models_for_api(ref)
+    except Exception:
+        return []
+
+
 def _vision_candidates(models):
     """Sinash tartibi: sinalgan tez modellar birinchi, keyin kalitdagi qolganlar."""
     ordered = [model for model in VISION_MODELS if not models or model in models]
@@ -831,6 +852,9 @@ async def ocr_image(image_data, lang="uz"):
     budget = 6
     for row in rows[:3]:
         models = [m.strip() for m in str(row["models"] or "").split(",") if m.strip()]
+        live = await _live_vision_models(row)
+        if live:
+            models = live
         for model in _order_models(row, models):
             if budget <= 0:
                 break

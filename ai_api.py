@@ -23,14 +23,35 @@ load_dotenv()
 from config import AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT, DATA_DIR
 
 LAST_ERROR = "hali sinanmadi"
+
+
+def _env_key(*names):
+    """Birinchi bo'sh bo'lmagan muhit qiymati.
+
+    Provayderlar kalitni turli nom bilan beradi (`GEMINI_API_KEY`,
+    `GROQ_API_KEY`, `MISTRAL_API_KEY`...). Faqat bitta nomni o'qish yangi
+    foydalanuvchida «kalit yo'q» degan javobga olib kelardi.
+    """
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 PIXABAY_KEY  = os.getenv("PIXABAY_KEY", "")
 PEXELS_KEY   = os.getenv("PEXELS_KEY", "")
 UNSPLASH_KEY = os.getenv("UNSPLASH_KEY", "")
+# Cloudflare Workers AI akkaunti har foydalanuvchida boshqacha: ID env'dan
+# olinadi, faqat sozlanmagan holatda eski hisob zaxira bo'lib qoladi.
+CLOUDFLARE_ACCOUNT_ID = (_env_key("CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID")
+                         or "283bb72354435f9cfd19a80c3edc93e0")
+CLOUDFLARE_BASE = ("https://api.cloudflare.com/client/v4/accounts/"
+                   f"{CLOUDFLARE_ACCOUNT_ID}/ai/v1")
 # Hugging Face Inference Providers: bitta token bilan 200+ ochiq model
 # (router.huggingface.co/v1, OpenAI-mos). Eski nomlar ham qabul qilinadi.
-HF_TOKEN = (os.getenv("HF_TOKEN", "").strip()
-            or os.getenv("HUGGINGFACE_KEY", "").strip()
-            or os.getenv("HUGGINGFACEHUB_API_TOKEN", "").strip())
+HF_TOKEN = _env_key("HF_TOKEN", "HUGGINGFACE_KEY", "HUGGINGFACEHUB_API_TOKEN",
+                    "HF_API_KEY")
 USER_AGENT = ("TalabaAISlideBot/1.0 (educational presentation image retrieval; "
                "https://github.com/abdullayevsadriddin2009/aislide)")
 
@@ -43,21 +64,21 @@ API_LIST = [
     {
         "name": "Groq 1 (asosiy)",
         "base_url": "https://api.groq.com/openai/v1",
-        "api_key": os.getenv("GROQ_KEY_1", ""),
+        "api_key": _env_key("GROQ_KEY_1", "GROQ_API_KEY"),
         "type": "openai",
         "models": ["qwen/qwen3.8-27b", "allam-2-7b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     },
     {
         "name": "Groq 2",
         "base_url": "https://api.groq.com/openai/v1",
-        "api_key": os.getenv("GROQ_KEY_2", ""),
+        "api_key": _env_key("GROQ_KEY_2", "GROQ_API_KEY_2"),
         "type": "openai",
         "models": ["qwen/qwen3.8-27b", "allam-2-7b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     },
     {
         "name": "Cloudflare AI (zaxira)",
-        "base_url": "https://api.cloudflare.com/client/v4/accounts/283bb72354435f9cfd19a80c3edc93e0/ai/v1",
-        "api_key": os.getenv("CLOUDFLARE_KEY", ""),
+        "base_url": CLOUDFLARE_BASE,
+        "api_key": _env_key("CLOUDFLARE_KEY", "CLOUDFLARE_API_TOKEN"),
         "type": "openai",
         "models": [
             # Fastest first: a slow model at the top of the list eats the whole
@@ -76,7 +97,7 @@ API_LIST = [
     {
         "name": "Google AI 1",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "api_key": os.getenv("GOOGLE_KEY_1", ""),
+        "api_key": _env_key("GOOGLE_KEY_1", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
         "type": "google",
         "models": [
             # Tekshirilgan tez modellar birinchi: sekin model ro'yxat boshida
@@ -92,7 +113,7 @@ API_LIST = [
     {
         "name": "OpenRouter (zaxira)",
         "base_url": "https://openrouter.ai/api/v1",
-        "api_key": os.getenv("OPENROUTER_KEY", ""),
+        "api_key": _env_key("OPENROUTER_KEY", "OPENROUTER_API_KEY"),
         "type": "openai",
         "models": ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini",
                    "meta-llama/llama-3.3-70b-instruct"],
@@ -100,7 +121,7 @@ API_LIST = [
     {
         "name": "Google AI 2",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "api_key": os.getenv("GOOGLE_KEY_2", ""),
+        "api_key": _env_key("GOOGLE_KEY_2", "GEMINI_API_KEY_2", "GOOGLE_API_KEY_2"),
         "type": "google",
         "models": [
             "gemini-2.5-flash", "gemini-flash-lite-latest",
@@ -111,7 +132,7 @@ API_LIST = [
     {
         "name": "Google AI 3",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "api_key": os.getenv("GOOGLE_KEY_3", ""),
+        "api_key": _env_key("GOOGLE_KEY_3", "GEMINI_API_KEY_3", "GOOGLE_API_KEY_3"),
         "type": "google",
         "models": [
             "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.0-flash",
@@ -130,7 +151,7 @@ API_LIST = [
         # DeepSeek: OpenAI-mos API, arzon va barqaror zaxira.
         "name": "DeepSeek",
         "base_url": "https://api.deepseek.com/v1",
-        "api_key": os.getenv("DEEPSEEK_KEY", "").strip(),
+        "api_key": _env_key("DEEPSEEK_KEY", "DEEPSEEK_API_KEY"),
         "type": "openai",
         "models": ["deepseek-chat", "deepseek-reasoner"],
     },
@@ -138,7 +159,7 @@ API_LIST = [
         # Mistral AI: bepul (Experiment) tarifida ishlaydigan modellar birinchi.
         "name": "Mistral AI",
         "base_url": "https://api.mistral.ai/v1",
-        "api_key": os.getenv("MISTRAL_KEY", "").strip(),
+        "api_key": _env_key("MISTRAL_KEY", "MISTRAL_API_KEY"),
         "type": "openai",
         "models": ["open-mistral-nemo", "mistral-small-latest",
                    "open-mistral-7b", "mistral-large-latest"],
@@ -160,7 +181,9 @@ def _primary_api():
         "name": "Asosiy AI (AI_BASE_URL)",
         "base_url": base.rstrip("/"),
         "api_key": AI_API_KEY,
-        "type": "openai",
+        # Google manzili OpenAI-mos emas: `/models/{model}:generateContent`
+        # ishlatilishi kerak, aks holda kalit to'g'ri bo'lsa ham 404 qaytadi.
+        "type": "google" if "generativelanguage" in base.lower() else "openai",
         "models": [model] if model and model.lower() != "auto" else [],
     }
 
@@ -3789,10 +3812,13 @@ async def _discover_models(api):
         _log(f"Model discovery failed ({api.get('name')}): {type(exc).__name__}: {exc}")
         return []
     # OpenRouter lists paid and free twins of the same model: without credit the
-    # paid ones answer 402, so the free ones go first.
+    # paid ones answer 402, so every free model goes first. The cap must not cut
+    # free models — there are ~10 of them and they are the only ones a key
+    # without credit can use.
     free = [model for model in ids if model.endswith(":free")]
     if free:
         ids = free + [model for model in ids if not model.endswith(":free")]
+        ids = ids[:max(10, len(free))]
     if api.get("type") == "google":
         # Google katalogi aralash tartibda keladi: tez flash modellari oldinda
         # bo'lsin, preview/pro modellari esa zaxira bo'lib qolsin.

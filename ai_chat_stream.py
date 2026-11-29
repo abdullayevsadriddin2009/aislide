@@ -62,7 +62,10 @@ def attempts():
         for model in models:
             for key in keys:
                 names = _key_models(key)
-                if names and model not in names:
+                # Model ro'yxati bo'sh kalit (HF, AI_MODEL=auto) admin
+                # tanlagan modelni qo'llab-quvvatlashini bila olmaymiz:
+                # uni jonli katalog orqali `expand_plan` qo'shadi.
+                if not names or model not in names:
                     continue
                 ordered.append((key, model))
         # Admin belgilagan modellar ro'yxatiga kirmagan modellarni ham sinaymiz.
@@ -83,6 +86,39 @@ def attempts():
         seen.add(pair)
         unique.append((key, model))
     return unique[:_MAX_ATTEMPTS]
+
+
+async def _live_models(key):
+    """Kalitda model nomi yozilmagan bo'lsa — provayder katalogidan oladi.
+
+    Hugging Face va `AI_MODEL=auto` bilan ulangan OpenAI-mos manzillar bazada
+    model ro'yxatisiz saqlanadi. Avval chat ularni butunlay o'tkazib yuborardi:
+    generatsiya ishlagan bo'lsa ham, AI Chat «kalit yo'q» deb javob bermasdi.
+    """
+    try:
+        import ai_api
+        api = _api_ref(key)
+        api["type"] = "google" if str(key.get("provider")) == "google" else "openai"
+        api["models"] = []
+        return await ai_api._models_for_api(api)
+    except Exception:
+        return []
+
+
+async def expand_plan(plan):
+    """Rejaga model ro'yxatisiz kalitlarning jonli modellarini qo'shadi."""
+    seen = {(key.get("id"), model) for key, model in plan}
+    extra = []
+    for key in ai_pool.keys(active_only=True):
+        if _key_models(key):
+            continue
+        for model in (await _live_models(key))[:6]:
+            pair = (key.get("id"), model)
+            if pair in seen:
+                continue
+            seen.add(pair)
+            extra.append((key, model))
+    return (plan + extra)[:_MAX_ATTEMPTS]
 
 
 def _body(system, contents, temperature, max_tokens):
@@ -206,7 +242,7 @@ async def stream_reply(system, prompt, history=None, on_text=None,
     contents = build_contents(history, prompt)
     body = _body(system, contents, temperature, max_tokens)
     messages = _openai_messages(system, contents)
-    plan = attempts()
+    plan = await expand_plan(attempts())
     if not plan:
         ai_pool.note_error("Faol API kalit yo'q (admin panel → AI)")
         return None

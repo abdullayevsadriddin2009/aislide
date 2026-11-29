@@ -490,11 +490,15 @@ def api_check():
     import essay_checker
     from texts import t as text_of
 
-    lang = str(request.form.get("lang") or request.args.get("lang") or "uz").lower()
+    # Brauzer FormData yuboradi; API mijozi JSON yuborishi ham mumkin.
+    payload = request.get_json(silent=True) or {}
+    lang = str(request.form.get("lang") or payload.get("lang")
+               or request.args.get("lang") or "uz").lower()
     if lang not in ALL_LANGS:
         lang = "uz"
-    topic = re.sub(r"\s+", " ", str(request.form.get("topic") or "")).strip()[:300]
-    body = str(request.form.get("text") or "").strip()
+    topic = re.sub(r"\s+", " ", str(request.form.get("topic")
+                                    or payload.get("topic") or "")).strip()[:300]
+    body = str(request.form.get("text") or payload.get("text") or "").strip()
     from_image = False
     upload = request.files.get("file")
     if upload and upload.filename:

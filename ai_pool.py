@@ -40,8 +40,9 @@ CREATE TABLE IF NOT EXISTS ai_settings (
 _PROVIDER_BASE = {
     "groq": "https://api.groq.com/openai/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta",
+    # Akkaunt ID muhitdan: har foydalanuvchining Cloudflare hisobi boshqacha.
     "cloudflare": ("https://api.cloudflare.com/client/v4/accounts/"
-                   "283bb72354435f9cfd19a80c3edc93e0/ai/v1"),
+                   f"{os.getenv('CLOUDFLARE_ACCOUNT_ID', '').strip() or '283bb72354435f9cfd19a80c3edc93e0'}/ai/v1"),
     # Hugging Face Inference Providers: OpenAI-mos router, bitta `hf_` token.
     "huggingface": "https://router.huggingface.co/v1",
     "deepseek": "https://api.deepseek.com/v1",
