@@ -42,6 +42,8 @@ MAX_TOTAL = 24
 SCORE_STEP = 0.5          # rasmiy mezon: 0 / 0,5 / 1 / 1,5 / 2
 MIN_WORDS = 100
 FULL_CYRILLIC_RATIO = 0.9  # «to'liq kirill alifbosida» — tekshirilmaydi, 0 ball
+# Bu qoidalarda ish 12 band bo'yicha emas, to'g'ridan-to'g'ri 0 yoki 2 ball oladi.
+RULE_FLAGS = ("blank", "notask", "cyrillic", "short", "offtopic", "copied")
 MIN_OCR_WORDS = 25         # bundan kam o'qilgan rasm — to'liq o'qilmagan bo'lishi mumkin
 # Bir vaqtda 6-7 foydalanuvchi albom yuborsa, o'nlab so'rov birdaniga ketib
 # bepul limitlarni «portlatadi». Navbat bilan yuborilsa, ko'proq so'rov muvaffaqiyatli
@@ -121,6 +123,10 @@ _LABELS = {
         "sections": {"kirish": "Kirish", "asosiy": "Asosiy qism", "xulosa": "Xulosa"},
         "plan_written": "Matnda reja yozilgan — rasmiy talabda reja yozilmaydi.",
         "epigraph_written": "Matnda epigraf yozilgan — rasmiy talabda epigraf yozilmaydi.",
+        "final": "Yakuniy natija",
+        "final_sum": "12 band yig'indisi",
+        "final_rule": "rasmiy qoida bo'yicha baholandi",
+        "ball": "ball",
         "flags": {
             "blank": "Varaq bo'sh — ish yozilmagan, 0 ball.",
             "ocr_short": "Rasmdan matn to'liq o'qilmadi shekilli — jami 100 so'zdan kam chiqdi. Yorug'roq, to'liq sahifa rasmini yuboring yoki matnni yozib yuboring (hozirgi ballar to'liq matnga mos kelmasligi mumkin).",
@@ -166,6 +172,10 @@ _LABELS = {
         "sections": {"kirish": "Вступление", "asosiy": "Основная часть", "xulosa": "Заключение"},
         "plan_written": "В работе есть план — по официальным требованиям план не пишется.",
         "epigraph_written": "В работе есть эпиграф — по официальным требованиям эпиграф не пишется.",
+        "final": "Итоговый результат",
+        "final_sum": "Сумма 12 критериев",
+        "final_rule": "оценено по официальному правилу",
+        "ball": "балл",
         "flags": {
             "blank": "Лист пуст — работа не написана, 0 баллов.",
             "ocr_short": "Текст с фото прочитан не полностью — вышло меньше 100 слов. Отправьте более чёткое фото всей страницы или пришлите текст (текущие баллы могут не соответствовать полному тексту).",
@@ -211,6 +221,10 @@ _LABELS = {
         "sections": {"kirish": "Introduction", "asosiy": "Body", "xulosa": "Conclusion"},
         "plan_written": "The work contains an outline — the official rules do not allow one.",
         "epigraph_written": "The work contains an epigraph — the official rules do not allow one.",
+        "final": "Final result",
+        "final_sum": "Sum of 12 criteria",
+        "final_rule": "graded by the official rule",
+        "ball": "points",
         "flags": {
             "blank": "The page is blank — nothing was written, 0 points.",
             "ocr_short": "The photo was probably not read in full — fewer than 100 words came through. Send a sharper photo of the whole page or paste the text (these scores may not match the full essay).",
@@ -1375,6 +1389,10 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     if estimated:
         # Taxminiy ballar hisobotda alohida ogohlantirish bilan ko'rsatiladi.
         flags.append("estimated")
+    # Oddiy holatda jami ball — 12 bandning aniq yig'indisi (yarim ballar bilan).
+    # Faqat rasmiy «0/2 ball» qoidalari qo'llanilganda jami qoida bo'yicha qoladi.
+    if not any(flag in RULE_FLAGS for flag in flags):
+        total = round(sum(scores.values()) * 2) / 2
 
     return {
         "scores": scores,
@@ -1768,6 +1786,19 @@ def format_report(report, lang="uz"):
     if report["review"]:
         lines.append("")
         lines.append(f"🧾 {info['review']}: {report['review']}")
+    # Yakuniy hisob: har doim ko'rinadi va 12 band yig'indisidan olinadi.
+    total = float(report.get("total") or 0)
+    scale = int(report.get("scale_75") or to_scale_75(total))
+    rule = [flag for flag in (report.get("flags") or []) if flag in RULE_FLAGS]
+    lines.append("")
+    if rule:
+        lines.append(f"🧮 {info['final']}: {_fmt(total)}/{MAX_TOTAL} {info['ball']} "
+                     f"({info['final_rule']})")
+    else:
+        bands_sum = round(sum((report.get("scores") or {}).values()) * 2) / 2
+        lines.append(f"🧮 {info['final']}: {info['final_sum']} {_fmt(bands_sum)} → "
+                     f"{_fmt(total)}/{MAX_TOTAL} {info['ball']} ({percent}%) · "
+                     f"{info['scale']}: {scale}/{SCALE_MAX}")
     return "\n".join(lines)
 
 

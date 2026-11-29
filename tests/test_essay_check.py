@@ -745,6 +745,22 @@ class EssayCheckerTest(unittest.TestCase):
         # Imlo esa xatolar soniga tayanadi: xato yo'q — 2.
         self.assertEqual(report["scores"]["imlo"], 2)
 
+    def test_final_total_is_the_sum_of_the_twelve_bands(self):
+        """Hisobot oxirida jami — 12 bandning aniq yig'indisi bo'lsin."""
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores.update({"imlo": 1.5, "tinish": 1, "mantiq": 1.5})
+        report = ec.normalize_report({"scores": scores}, LONG_TEXT, "uz")
+        self.assertEqual(report["total"], 22)
+        body = ec.format_report(report, "uz")
+        self.assertIn("12 band yig'indisi 22 → 22/24 ball (92%)", body)
+        self.assertIn("75 ballik shkala: 71/75", body)
+        self.assertTrue(body.rstrip().split("\n")[-1].startswith("🧮 Yakuniy natija"))
+
+    def test_final_total_follows_the_official_rule_for_short_essay(self):
+        report = self._report(text="Qisqa matn.")
+        body = ec.format_report(report, "uz")
+        self.assertIn("🧮 Yakuniy natija: 2/24 ball (rasmiy qoida bo'yicha baholandi)", body)
+
 
 if __name__ == "__main__":
     unittest.main()
