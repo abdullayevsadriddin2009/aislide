@@ -328,7 +328,8 @@ class EssayCheckerTest(unittest.TestCase):
                 "sections": {"kirish": True, "asosiy": True, "xulosa": True},
                 "errors": [{"quote": "tizimi", "fix": "tizim", "type": "imlo"}]}
         image = ec.normalize_report(data, LONG_TEXT, "uz", "AI", from_image=True)
-        self.assertEqual(image["scores"]["imlo"], 0)      # xatosi ko'rsatilgan
+        # Bitta xato — 0 emas, 1: 0 faqat ko'p xato bo'lganda qo'yiladi.
+        self.assertEqual(image["scores"]["imlo"], 1)
         self.assertEqual(image["scores"]["tinish"], 2)    # xato ko'rsatilmagan
         self.assertEqual(image["scores"]["paremiya"], 2)  # dalilsiz tushirilmaydi
         self.assertGreater(image["total"], 5)
@@ -599,6 +600,73 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(report["total"], 24)
         self.assertNotIn("estimated", report["flags"])
         self.assertFalse(report.get("not_graded"))
+
+    def test_ocr_merged_and_split_words_are_not_spelling_errors(self):
+        """«saBirinchi», «so - halarda», «nazarim ni» — OCR artefakti, imlo xatosi emas."""
+        text = ("Bugungi kunda sun'iy intellekt hayotimizning turli sohalarida keng "
+                "qo'llanilmoqda va bu borada har xil fikrlar mavjud. "
+                "saBirinchi tomon fikrini bildirganda, bu jarayon boshqa so - halarda "
+                "ham davom etishini aytadi. Shaxsiy nuqtai nazarim ni bildirsam, "
+                "men bu fikrga qo'shilaman va bu yondashuvni to'g'ri deb hisoblayman. "
+                "Bunday fikrlar jamiyatda ko'p uchraydi.") * 3
+        data = {"scores": {key: 1 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "saBirinchi tomon fikrini", "type": "imlo",
+                            "fix": "Birinchi tomon fikrini"},
+                           {"quote": "so - halarda", "type": "imlo", "fix": "sohalarda"},
+                           {"quote": "nazarim ni", "type": "imlo", "fix": "nazarimni"}]}
+        report = ec.normalize_report(data, text, "uz", "", from_image=True)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["scores"]["imlo"], 2)
+
+    def test_distant_rewrite_is_not_a_spelling_error(self):
+        """«emish» → «e'tibor qilgan» — imlo tuzatishi emas, model taxmini."""
+        text = " ".join(["Bugungi kunda ta'lim tizimi jamiyat taraqqiyotining omili"] * 14)
+        text += " U bu masalaga emish qilmagan."
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "emish", "type": "imlo",
+                            "fix": "e'tibor qilgan"}]}
+        data["scores"]["imlo"] = 1
+        report = ec.normalize_report(data, text, "uz", "", from_image=True)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["scores"]["imlo"], 2)
+
+    def test_a_few_real_errors_do_not_zero_the_band(self):
+        """Qo'lyozmada 2–3 xato butun imlo bandini 0 qilmaydi."""
+        text = " ".join(["Bugungi kunda yoshlar xorijda tahsil olishga intilmoqda"] * 14)
+        text += " U qay holatda o'qishini hohlaganini aytdi."
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "qay holatda", "type": "imlo", "fix": "qanday holatda"},
+                           {"quote": "hohlaganini", "type": "imlo", "fix": "xohlaganini"}]}
+        data["scores"]["imlo"] = 0
+        report = ec.normalize_report(data, text, "uz", "", from_image=True)
+        self.assertEqual(len(report["errors"]), 2)
+        self.assertEqual(report["scores"]["imlo"], 1)
+
+    def test_personal_opinion_note_about_qarash_is_rejected(self):
+        """«Shaxsiy qarashi ifodalanmagan» izohi «Menimcha» bo'lsa asossiz."""
+        text = LONG_TEXT + " Menimcha, bu masala jiddiy o'rganishni talab qiladi."
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores["qarashlar"] = 1
+        data = {"scores": scores,
+                "notes": {"qarashlar": "Ikkala tomonning fikrlari keltirilgan, lekin "
+                                       "muallifning shaxsiy qarashi aniq ifodalangan emas"}}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(report["scores"]["qarashlar"], 2)
+        self.assertEqual(report["notes"]["qarashlar"], "")
+
+    def test_short_conclusion_paragraph_is_detected(self):
+        """Ikki xatboshli ishda «Xullas» bilan boshlangan xulosa topilsin."""
+        body = ("Bugungi kunda avtomobil importi masalasi dolzarb bo'lib qoldi va bu "
+                "haqda ko'p yozilmoqda. Chet el mashinalari sifat va texnologiya bilan "
+                "ajralib turadi, mahalliy ishlab chiqarish esa arzonligi bilan. ")
+        last = ("Xullas, ikkala yondashuv ham muhim va muvozanat kerak. Shu bois "
+                "mahalliy sanoatni qo'llab-quvvatlash lozim.")
+        text = body * 4 + "\n\n" + last
+        data = {"scores": {key: 1 for key in ec.CRITERIA_KEYS},
+                "sections": {"kirish": True, "asosiy": True, "xulosa": False}}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertTrue(report["sections"]["xulosa"])
+        self.assertEqual(report["scores"]["qismlar"], 2)
 
 
 if __name__ == "__main__":

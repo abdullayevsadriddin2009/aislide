@@ -18,6 +18,7 @@ o'qiladi. Hisobotda har bir band bo'yicha ball, aniq xatolar va taqriz qaytadi.
 """
 import asyncio
 import base64
+import difflib
 import hashlib
 import io
 import json
@@ -270,8 +271,9 @@ def clean_ocr_text(text):
 _PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 _XULOSA_MARKERS = re.compile(
-    r"(xulosa|shunday\s+qilib|shu\s+asosda|umuman\s+aytganda|yakunlab|yakunida|"
-    r"demak|shu\s+bois|bu\s+fikrlarga\s+asoslanib)", re.IGNORECASE)
+    r"(xulosa|xullas|shunday\s+qilib|shu\s+asosda|umuman\s+aytganda|"
+    r"umumiy\s+qilib|yakunlab|yakunida|yakuniy|demak|shu\s+bois|"
+    r"bu\s+fikrlarga\s+asoslanib)", re.IGNORECASE)
 
 
 # Matn Telegram yoki Word'dan ko'chirilganda xatboshilar bo'sh qator bilan
@@ -337,9 +339,11 @@ def detect_sections(text, loose=False):
     if count == 0:
         return {"kirish": False, "asosiy": False, "xulosa": False}, 0
     words = re.sub(r"\s+", " ", str(text or "")).split()
-    tail = blocks[-1]
+    # Xulosa belgisi oxirgi xatboshda ham, undan oldingi xatbosh oxirida ham
+    # bo'lishi mumkin (qo'lyozmada xulosa alohida xatboshga chiqmagan).
+    tail = " ".join(blocks[-2:]) if count >= 2 else blocks[-1]
     if words:
-        tail += " " + " ".join(words[int(len(words) * 0.75):])
+        tail += " " + " ".join(words[int(len(words) * 0.7):])
     has_conclusion = bool(_XULOSA_MARKERS.search(tail))
     if count >= 3:
         return {"kirish": True, "asosiy": True, "xulosa": True}, count
@@ -943,6 +947,36 @@ def _broken_word_break(quote, fix):
     return _plain_cell(_BROKEN_HYPHEN_RE.sub("", raw)) == _plain_cell(fix)
 
 
+# Qo'lyozmada so'z qator oxirida bo'linadi, OCR esa buni «so - halarda» yoki
+# «nazarim ni» ko'rinishida beradi. Bunda faqat bo'sh joy/chiziqcha farq qiladi,
+# tinish belgisi o'zgarmaydi — bu yozuvchining xatosi emas.
+_CHECK_PUNCT_RE = re.compile(r"[.,;:!?…\"'«»()\[\]]")
+
+
+def _space_break_artifact(quote, fix):
+    """Parcha tuzatishdan faqat bo'sh joy/chiziqcha bilan farq qilsa."""
+    left, right = str(quote or ""), str(fix or "")
+    if not left or not right:
+        return False
+    if _CHECK_PUNCT_RE.search(left) or _CHECK_PUNCT_RE.search(right):
+        return False
+    flat = _flat_text(left)
+    return bool(flat) and flat == _flat_text(right)
+
+
+def _merged_word_artifact(quote):
+    """OCR qo'shni so'zni qo'shib yuborgan: «so'z» + «Birinchi» → «saBirinchi»."""
+    return bool(re.search(r"[a-z\u00e0-\u024f][A-Z]", str(quote or "")))
+
+
+def _weak_correction(quote, fix):
+    """«Tuzatish» matn jihatidan juda uzoq — bu imlo xatosi emas, taxmin."""
+    left, right = _flat_text(quote), _flat_text(fix)
+    if not left or not right:
+        return False
+    return difflib.SequenceMatcher(None, left, right).ratio() < 0.55
+
+
 # Promptda aytilgan: paremiya uchun maqol shart emas, dalil uchun statistika
 # shart emas. Model esa shu sabab bilan bandni 1 ga tushiradi — bunday
 # tushirish asossiz, shuning uchun qabul qilinmaydi.
@@ -957,7 +991,8 @@ _INVALID_LOWERING = {
     "dalillar": re.compile(r"(statistik|raqam|manba|adabiyot)[^.;!?]*"
                            r"(yetarli emas|keltirilmagan|ko'rsatilmagan|berilmagan|yo'q)",
                            re.IGNORECASE),
-    "qarashlar": re.compile(r"(shaxsiy|muallif)[^.;!?]*(fikr|munosabat)[^.;!?]*"
+    "qarashlar": re.compile(r"(shaxsiy|muallif)[^.;!?]*"
+                            r"(fikr|munosabat|qarash|nuqtai\s+nazar|pozitsiya)[^.;!?]*"
                             r"(aniq ajratil|ifodalanmagan|ko'rsatilmagan|emas|yo'q)",
                             re.IGNORECASE),
 }
@@ -965,8 +1000,10 @@ _INVALID_LOWERING = {
 
 # Matnda muallifning o'z munosabati borligi (qarashlar bandi uchun).
 _PERSONAL_VIEW_RE = re.compile(
-    r"(mening\s+fikrimcha|menimcha|mening\s+nazarimda|mening\s+fikrim|bu\s+fikrga\s+qo'shilaman|"
-    r"men\s+shunday\s+o'ylayman|men\s+[^.;!?]{0,60}deb\s+(hisoblayman|o'ylayman)|o'z\s+fikrim)",
+    r"(mening\s+fikrimcha|menimcha|mening\s+nazarimda|mening\s+fikrim|"
+    r"mening\s+qarashimcha|shaxsan\s+men|bu\s+fikrga\s+qo'shilaman|"
+    r"men\s+shunday\s+o'ylayman|men\s+[^.;!?]{0,60}deb\s+(hisoblayman|o'ylayman)|"
+    r"deb\s+(hisoblayman|o'ylayman)|o'z\s+fikrim)",
     re.IGNORECASE)
 
 
@@ -1134,16 +1171,11 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         notes[key] = _clean_note_claims(re.sub(r"\s+", " ", note))[:200]
 
     errors = []
-    # Model aslida qaysi turdagi xatoni ko'rsatgan. Parcha OCR matnidan
-    # tasdiqlanmasa ham, band «xato yo'q» deb 2 ga ko'tarilmasligi kerak.
+    # Xato turi faqat tekshiruvdan o'tgan yozuvlardan yig'iladi: to'qib
+    # chiqarilgan yoki OCR shovqinidan kelib chiqqan «xato» bandni 0 da ushlab
+    # turmasligi kerak.
     faulted = set()
-    for item in (data.get("errors") or [])[:MAX_ERRORS]:
-        if isinstance(item, dict):
-            # To'g'ri so'zni «xato» deb ko'rsatgan yozuv bandni tushirmasin.
-            if _bad_correction(item.get("quote"), item.get("fix")):
-                continue
-            raw_kind = _flat_text(item.get("type") or "imlo")[:24] or "imlo"
-            faulted.add(_TYPE_ALIASES.get(raw_kind, raw_kind))
+    counted = {}
     for item in (data.get("errors") or [])[:MAX_ERRORS]:
         if not isinstance(item, dict):
             continue
@@ -1159,12 +1191,22 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             continue
         kind = _flat_text(item.get("type") or "imlo")[:24] or "imlo"
         kind = _TYPE_ALIASES.get(kind, kind)
+        if from_image and (_space_break_artifact(quote, fix)
+                           or _merged_word_artifact(quote)):
+            continue
+        # «emish» → «e'tibor qilgan» kabi uzoq o'zgartirish imlo xatosi emas:
+        # imlo tuzatishi harf jihatidan yaqin bo'ladi.
+        if (from_image and kind in ("imlo", "tinish")
+                and _weak_correction(quote, fix)):
+            continue
         errors.append({
             "quote": quote,
             "fix": fix,
             "type": kind,
             "rule": str(item.get("rule") or "").strip()[:180],
         })
+        counted[kind] = counted.get(kind, 0) + 1
+        faulted.add(kind)
 
     words = word_count(text)
     raw_sections = data.get("sections") if isinstance(data.get("sections"), dict) else {}
@@ -1251,6 +1293,15 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
                     or not _note_evidence(notes[key], text)):
                 scores[key] = 2
                 notes[key] = ""
+        # Qo'lyozmada bir-ikki xato butun bandni 0 qilmaydi: 0 — qoidalarga
+        # umuman rioya qilinmagan holat. Kam xato — 1 ball.
+        if from_image and words >= MIN_WORDS:
+            for key in ("imlo", "tinish"):
+                if scores[key] == 0 and counted.get(key, 0) <= 3:
+                    scores[key] = 1
+            for key in ("soz", "qoshimchalar"):
+                if scores[key] == 0 and counted.get(key, 0) <= 1:
+                    scores[key] = 1
         total = sum(scores.values())
     # Ba'zi bandlar AI javobida umuman yo'q bo'lsa, ular 1 ball bilan
     # to'ldirildi — bu taxminiy, foydalanuvchi buni bilishi kerak.
