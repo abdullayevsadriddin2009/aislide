@@ -5,6 +5,7 @@ topic (ten words, no article of that name) was rejected outright, and a Latin
 name was never matched against a Cyrillic article. Photo lookup rides on the same
 resolution, so a topic without a resolvable article had no pictures either.
 """
+import asyncio
 import io
 import os
 import tempfile
@@ -22,6 +23,73 @@ from pptx_generator import generate_pptx
 
 LONG_TOPIC = ("O'zbekistonda ta'lim tizimining rivojlanishi va uning bugungi "
               "kundagi ahamiyati")
+
+
+class SecondSourceTest(unittest.TestCase):
+    """Wikipedia'da maqola bo'lmasa mavzu faktlarsiz qolmasin."""
+
+    def test_abstract_becomes_a_fact_page(self):
+        page = wiki_source.ddg_page({
+            "Heading": "Fotosintez",
+            "AbstractText": "Fotosintez — o'simliklar, suv o'tlari va ba'zi "
+                            "bakteriyalar yorug'lik energiyasini kimyoviy energiyaga "
+                            "aylantirish jarayoni.",
+            "AbstractURL": "https://example.org/fotosintez",
+        })
+        self.assertTrue(page["found"])
+        self.assertEqual(page["source"], "duckduckgo")
+        self.assertEqual(page["title"], "Fotosintez")
+        self.assertIn("Fotosintez", page["text"])
+
+    def test_related_topics_fill_an_empty_abstract(self):
+        payload = {"AbstractText": "",
+                   "RelatedTopics": [{"Text": "A" * 100}],
+                   "Heading": "Mavzu"}
+        page = wiki_source.ddg_page(payload)
+        self.assertTrue(page["found"])
+        self.assertTrue(page["text"].startswith("A"))
+
+    def test_empty_answer_is_not_a_source(self):
+        self.assertEqual(wiki_source.ddg_page({"AbstractText": ""}), {})
+        self.assertEqual(wiki_source.ddg_page(None), {})
+
+    def test_wikipedia_fetch_uses_the_second_source(self):
+        async def no_wiki(*args, **kwargs):
+            return {}
+
+        async def other(*args, **kwargs):
+            return {"found": True, "text": "Tekshirilgan fakt. " * 8,
+                    "title": "Mavzu", "url": "https://example.org/mavzu",
+                    "source": "duckduckgo", "lang": "uz", "image": ""}
+
+        with patch.object(wiki_source, "fetch", no_wiki), \
+                patch.object(ai_api, "_wikipedia_related", no_wiki), \
+                patch.object(wiki_source, "second_source", other):
+            page = asyncio.run(ai_api.wikipedia_fetch("Noma'lum mavzu", gen_lang="uz"))
+        self.assertTrue(page["found"])
+        self.assertEqual(page["source"], "duckduckgo")
+
+
+class SlideStructureTest(unittest.TestCase):
+    """Taqdimot rasmiy tartibda so'raladi: dolzarblik, maqsad, xulosa, tavsiya."""
+
+    def test_prompt_requires_official_structure(self):
+        prompts = []
+
+        async def no_wiki(*args, **kwargs):
+            return {}
+
+        async def fake_chat(prompt, **kwargs):
+            prompts.append(prompt)
+            return "[]"
+
+        with patch.object(ai_api, "wikipedia_fetch", no_wiki), \
+                patch.object(ai_api, "_chat_complete", fake_chat):
+            asyncio.run(ai_api.generate_slides_structured("Mavzu", "", "uz", 5))
+        joined = "\n".join(prompts)
+        self.assertIn("problem and its relevance", joined)
+        self.assertIn("goal and 3-5 numbered tasks", joined)
+        self.assertIn("practical recommendations", joined)
 
 
 class TitleMatchTest(unittest.TestCase):

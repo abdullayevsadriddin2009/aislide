@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 import config
 import database as db
 from texts import t, btn_all
+from keyboards import _paint
 from keyboards import (main_kb, mini_app_kb, bot_lang_kb, balance_kb, check_review_kb,
                        services_all_kb, chat_kb, chat_labels)
 from states import TopUp, Chat, Creation, Admin
@@ -81,8 +82,8 @@ async def _sub_message(bot, event, lang="uz"):
     channel = await db.get_setting("channel_username", config.CHANNEL_USERNAME)
     ch = channel.lstrip("@")
     text = t("subscribe_warning", lang, channel=channel)
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("btn_channel_go", lang), url=f"https://t.me/{ch}")]])
+    kb = InlineKeyboardMarkup(inline_keyboard=_paint([
+        [InlineKeyboardButton(text=t("btn_channel_go", lang), url=f"https://t.me/{ch}")]]))
     if isinstance(event, CallbackQuery):
         await event.message.answer(text, reply_markup=kb)
         await event.answer()
@@ -250,8 +251,8 @@ async def cmd_balance(message: Message):
     await message.answer(
         t("balance_full", lang, uid=uid, balance=u['balance'], bonus=u['bonus_balance'],
           orders=orders, refs=refs, deposited=deposited),
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_topup", lang), callback_data="topup")]]))
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=_paint([
+            [InlineKeyboardButton(text=t("btn_topup", lang), callback_data="topup")]])))
 
 @router.message(Command("buy"))
 async def cmd_buy(message: Message, state: FSMContext):
@@ -276,8 +277,8 @@ async def cmd_referral(message: Message, state: FSMContext = None):
     share_url = f"https://t.me/share/url?url={link}&text=AI%20study%20materials%20bot!"
     await message.answer(
         t("referral_info", lang, link=link, bonus=bonus, refs=refs, earned=earned),
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_share", lang), url=share_url)]]))
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=_paint([
+            [InlineKeyboardButton(text=t("btn_share", lang), url=share_url)]])))
 
 # ===== Asosiy menyu tugmalari — faqat aniq tugma matni bilan ishlaydi =====
 def _normalize_button(text):

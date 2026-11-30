@@ -475,6 +475,16 @@ async def wikipedia_fetch(topic, max_chars=4000, full=False, gen_lang="uz", allo
         related = await _wikipedia_related(topic, lc, max_chars=max_chars, full=full)
         if related.get("found"):
             return related
+    # Wikipedia va Wikidata'da maqola yo'q bo'lsa ham mavzu faktlarsiz qolmasin:
+    # ikkinchi ensiklopedik manba so'raladi (umumiy, tekshiriladigan ma'lumot).
+    try:
+        other = await wiki_source.second_source(topic, lc, max_chars=max_chars)
+    except Exception as exc:
+        _log(f"[WEB {lc}] ikkinchi manba xatosi: {type(exc).__name__}: {exc}")
+        other = {}
+    if other.get("found"):
+        _log(f"[WEB {lc}] '{topic}' ikkinchi manbadan olindi: {other.get('url') or other.get('title')}")
+        return other
     return {"found": False, "text": "", "image": "", "url": "", "title": "", "lang": ""}
 
 def wiki_block(wiki, lang="uz"):
@@ -2097,9 +2107,10 @@ STRUCTURE RULES:
 1. Return only a valid JSON array with exactly {n} objects.
 2. Each object has "title" and "content". "title" is a specific heading of 3-9 words. "content" is an array of 6-7 COMPLETE sentences of 12-22 words each, enough real information to fill the whole slide: a definition, a date or figure, a cause, an example and a result.
 3. Every sentence must add a fact, a date, a name, a figure, an example, a cause or a clear explanation. Never write empty filler such as "this is very important", "many aspects are studied" or "it plays a big role" without saying exactly what.
-4. Never repeat a sentence, a title or a point anywhere in the deck. Do not write one-word bullets or placeholders.
-5. Cover background, key concepts, evidence, comparison, practical application and implications across the deck.
-6. The last slide must be a conclusion with practical recommendations, titled with the natural {ln} equivalent of "Conclusion".
+4. Never repeat a sentence, a title or a point anywhere in the deck. Do not write one-word bullets or placeholders. Every title must state a complete idea ("Inflation fell to 10% in 2023"), never a bare label like "Results".
+5. Follow the accepted presentation order: (a) the FIRST content slide states the problem and its relevance with one concrete figure or fact that proves why it matters; (b) the SECOND content slide gives the goal and 3-5 numbered tasks; (c) the following slides cover the main part — concepts, evidence, comparison, practical application; (d) the LAST slide concludes with 3-4 findings and practical recommendations.
+6. Every number, date or statistic must be true for the topic and must name its year; when it comes from the reference article, name that source in the same sentence. Never invent statistics, quotations, names or dates.
+7. One idea per slide: the title carries the claim, the sentences prove it. Prefer concrete comparisons and real examples over generic statements.
 
 Reference material (facts only; translate its meaning into {ln} and never copy its language):
 {wb}{source_line}

@@ -142,6 +142,138 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("short", report["flags"])
         self.assertEqual(report["total"], 2)
 
+    def test_short_ocr_text_keeps_no_unexplained_zero_bands(self):
+        """Rasmdan 100 so'zdan kam o'qilsa ham bandlar izohsiz 0 bo'lmaydi.
+
+        Foydalanuvchi hisobotida tuzilma «Kirish ✅ · Asosiy ✅ · Xulosa ✅»
+        bo'lsa-da 1–4 bandlar izohsiz 0, tinish va so'z qo'llash 1/2 chiqib,
+        yonida «xato topilmadi» yozuvi turardi.
+        """
+        text = (
+            "Bugungi kunda o'smir yoshdagi bolalarning telefon vositalaridan "
+            "foydalanish masalasi jamiyatimizda dolzarb masalalardan biriga "
+            "aylanmoqda. Bu borada insonlarning fikrlari turlicha.\n\n"
+            "Ayrimlar telefondan foydalanishni foydali deb hisoblasa, boshqalar "
+            "uning salbiy tomonlarini ta'kidlaydi.\n\n"
+            "Shaxsiy fikrimga ko'ra, men telefondan foydalanish tarafdoriman. "
+            "Sababi, o'quvchilar va ota-onalar kunlik baholarni ko'rishi mumkin.\n\n"
+            "Xulosa qilib aytganda, har ikki fikrning ham o'ziga yarasha joyi bor."
+        )
+        self.assertLess(ec.word_count(text), ec.MIN_WORDS)
+        data = {"scores": {"imlo": 2, "tinish": 1, "qoshimchalar": 1, "soz": 1},
+                "notes": {}, "errors": [],
+                "sections": {"kirish": True, "asosiy": True, "xulosa": True}}
+        report = ec.normalize_report(data, text, "uz", "", from_image=True)
+        self.assertIn("ocr_short", report["flags"])
+        for key in ("uslub", "qarashlar", "dalillar", "qismlar"):
+            self.assertGreater(report["scores"][key], 0, key)
+        self.assertEqual(report["scores"]["qismlar"], 2)
+        # Ro'yxatda ham, izohda ham xato yo'q — tinish rasmiy jadval bo'yicha 2.
+        self.assertEqual(report["scores"]["tinish"], 2)
+        # So'z qo'llashdagi past baho saqlanadi, lekin hisobot «xato topilmadi»
+        # deb da'vo qilmaydi — yumshoq izoh chiqadi.
+        self.assertEqual(report["scores"]["soz"], 1)
+        body = ec.format_report(report, "uz")
+        self.assertNotIn("xato topilmadi", body)
+        self.assertIn("Ro'yxatga olingan aniq xato yo'q", body)
+
+    def test_strengths_and_advice_are_always_present(self):
+        """Model yozmasa ham «Kuchli tomonlar» va «Maslahatlar» bo'sh qolmaydi."""
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores.update({"mantiq": 1, "izchillik": 1.5})
+        report = ec.normalize_report({"scores": scores, "errors": [],
+                                      "strengths": ["..."], "advice": ["—"]},
+                                     LONG_TEXT, "uz")
+        self.assertTrue(report["strengths"])
+        self.assertTrue(report["advice"])
+        self.assertNotIn("...", " ".join(report["strengths"]))
+        self.assertIn("Mantiqiy qurilish", " ".join(report["advice"]))
+        body = ec.format_report(report, "uz")
+        self.assertIn("Kuchli tomonlar", body)
+        self.assertIn("Maslahatlar", body)
+        payload = ec.report_payload(report, "uz")
+        self.assertTrue(payload["strengths"])
+        self.assertTrue(payload["advice"])
+
+    def test_missing_notes_are_filled_by_a_second_request(self):
+        """Izohsiz past bandlar uchun modeldan alohida so'raladi."""
+        calls = []
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores.update({"mantiq": 1, "soz": 1})
+        main = json.dumps({"scores": scores, "errors": []})
+        detail = json.dumps({
+            "notes": {"mantiq": "Xatboshilar orasida bog'lanish yo'q.",
+                      "soz": "«katta» o'rniga «ulkan» mos keladi."},
+            "errors": [],
+            "strengths": ["Kirish va xulosa joyida."],
+            "advice": ["Xatboshilarni bog'lovchi so'zlar qo'shing."],
+        })
+
+        async def fake_complete(prompt, **kwargs):
+            calls.append(prompt)
+            return detail if "qayta baholamang" in prompt else main
+
+        original = ai_api._chat_complete
+        ai_api._chat_complete = fake_complete
+        try:
+            report = asyncio.run(ec.analyze_essay(LONG_TEXT, "uz", ""))
+        finally:
+            ai_api._chat_complete = original
+        self.assertEqual(len(calls), 2)
+        self.assertIn("bog'lanish", report["notes"]["mantiq"])
+        self.assertIn("ulkan", report["notes"]["soz"])
+        self.assertEqual(report["strengths"], ["Kirish va xulosa joyida."])
+        # Qo'shimcha so'rov ballarni o'zgartirmaydi.
+        self.assertEqual(report["scores"]["mantiq"], 1)
+
+    def test_complete_report_does_not_ask_again(self):
+        calls = []
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores["mantiq"] = 1
+        main = json.dumps({"scores": scores, "errors": [],
+                           "notes": {"mantiq": "Ikki xatbosh orasida bog'lanish yo'q."},
+                           "strengths": ["Imlo toza."], "advice": ["Bog'lanishni tuzating."]})
+
+        async def fake_complete(prompt, **kwargs):
+            calls.append(prompt)
+            return main
+
+        original = ai_api._chat_complete
+        ai_api._chat_complete = fake_complete
+        try:
+            report = asyncio.run(ec.analyze_essay(LONG_TEXT, "uz", ""))
+        finally:
+            ai_api._chat_complete = original
+        self.assertEqual(len(calls), 1)
+        self.assertIn("Ikki xatbosh orasida bog'lanish yo'q", report["notes"]["mantiq"])
+
+    def test_placeholder_note_does_not_justify_a_zero(self):
+        """Namunadagi «qisqa asos» izoh emas: u 0 ballni oqlamaydi."""
+        data = {"scores": {"uslub": 0}, "notes": {"uslub": "qisqa asos"}, "errors": []}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertEqual(report["notes"]["uslub"], "")
+        self.assertEqual(report["scores"]["uslub"], 2)
+        self.assertNotIn("qisqa asos", ec.format_report(report, "uz"))
+
+    def test_personal_view_phrases_from_handwriting_are_recognised(self):
+        for phrase in ("Shaxsiy fikrimga ko'ra, men telefondan foydalanish tarafdoriman.",
+                       "Men bu fikrga qo'shilaman.",
+                       "Mening fikrimcha, musiqa muhim.",
+                       "Fikrimcha, bu masala dolzarb."):
+            self.assertTrue(ec._has_personal_view(phrase), phrase)
+        self.assertFalse(ec._has_personal_view("Bugungi kunda telefon masalasi dolzarb."))
+
+    def test_no_errors_line_requires_full_error_bands(self):
+        scores = {key: 2 for key in ec.CRITERIA_KEYS}
+        scores["qoshimchalar"] = 1
+        data = {"scores": scores, "errors": [],
+                "notes": {"qoshimchalar": "Qo'shimchalar noo'rin tanlangan."}}
+        body = ec.format_report(ec.normalize_report(data, LONG_TEXT, "uz"), "uz")
+        self.assertNotIn("xato topilmadi", body)
+        self.assertIn("noo'rin", body)
+        clean = ec.format_report(self._report({"errors": []}), "uz")
+        self.assertIn("xato topilmadi", clean)
+
     def test_fake_errors_are_dropped(self):
         # AI to'g'ri so'zni «xato» deb, tuzatish o'rniga o'sha so'zni qaytargan.
         text = ("Insho mavzusida ta'lim tizimi haqida yozildi. "

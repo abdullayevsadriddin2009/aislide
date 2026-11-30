@@ -189,7 +189,8 @@ STRUCTURES = {
         "body_count": 2,
         "concl": ("XULOSA", "concl", "concl_short"),
         "concl_pages": 1,
-        "refs": 0,
+        # Rasmiy talab: referat oxirida foydalanilgan adabiyotlar ro'yxati bo'ladi.
+        "refs": 1,
         "refs_range": (5, 5),
         "plan": True,
         "toc": False,

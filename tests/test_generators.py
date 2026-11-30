@@ -301,6 +301,11 @@ class OptionsAndLanguageTests(unittest.TestCase):
                 self.assertIn("Notions", titles)
 
     @unittest.skipUnless(HAS_BOT_RUNTIME, "Install requirements.txt to test Telegram keyboard/handler imports")
+    def test_referat_has_a_references_page(self):
+        # Rasmiy talab: referat foydalanilgan adabiyotlar ro'yxati bilan tugaydi.
+        import academic
+        self.assertEqual(academic.fixed_pages("referat", 10)["refs"], 1)
+
     def test_image_collection_always_returns_picture_fallback_when_sources_fail(self):
         async def run_test():
             with patch.object(creation, "search_images", new=AsyncMock(return_value=[])), \

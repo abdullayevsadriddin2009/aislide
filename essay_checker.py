@@ -114,8 +114,12 @@ _LABELS = {
         "criteria": "12 band bo'yicha",
         "errors": "Xatolar",
         "no_errors": "✅ Imlo, tinish va so'z qo'llashda xato topilmadi.",
+        "no_errors_note": "ℹ️ Ro'yxatga olingan aniq xato yo'q; bu bandlar izoh bo'yicha baholandi.",
         "strengths": "Kuchli tomonlar",
         "advice": "Maslahatlar",
+        "derived_strengths": "Talab to'liq bajarilgan bandlar: {names} (2/2).",
+        "derived_strengths_best": "Nisbatan kuchli bandlar: {names}.",
+        "derived_advice": "Bu bandlarni kuchaytirish kerak: {items}.",
         "review": "Taqriz",
         "band": "band",
         "scale": "75 ballik shkala",
@@ -163,8 +167,12 @@ _LABELS = {
         "criteria": "По 12 критериям",
         "errors": "Ошибки",
         "no_errors": "✅ Орфографических, пунктуационных и лексических ошибок не найдено.",
+        "no_errors_note": "ℹ️ Конкретных ошибок не зафиксировано; эти критерии оценены по пояснению.",
         "strengths": "Сильные стороны",
         "advice": "Рекомендации",
+        "derived_strengths": "Критерии, выполненные полностью: {names} (2/2).",
+        "derived_strengths_best": "Относительно сильные критерии: {names}.",
+        "derived_advice": "Эти критерии нужно усилить: {items}.",
         "review": "Рецензия",
         "band": "критерий",
         "scale": "Шкала 75 баллов",
@@ -212,8 +220,12 @@ _LABELS = {
         "criteria": "Across 12 criteria",
         "errors": "Errors",
         "no_errors": "✅ No spelling, punctuation or vocabulary issues found.",
+        "no_errors_note": "ℹ️ No concrete errors were listed; these bands were graded from the note.",
         "strengths": "Strengths",
         "advice": "Recommendations",
+        "derived_strengths": "Criteria fully met: {names} (2/2).",
+        "derived_strengths_best": "Relatively strong criteria: {names}.",
+        "derived_advice": "These criteria need work: {items}.",
         "review": "Reviewer note",
         "band": "criterion",
         "scale": "75-point scale",
@@ -1033,12 +1045,44 @@ def _clean_list(values, limit=5, size=180):
     for value in values or []:
         if isinstance(value, dict):
             value = value.get("text") or value.get("comment") or ""
-        text = str(value or "").strip()
-        if text:
-            out.append(re.sub(r"\s+", " ", text)[:size])
+        text = re.sub(r"\s+", " ", str(value or "")).strip()
+        # Namunadagi «...» yoki bo'sh «—» ro'yxatga tushmasin: hisobotda
+        # «Kuchli tomonlar: • ...» ko'rinishida chiqib qolardi.
+        if not text or _is_placeholder_note(text) or len(text) < 3:
+            continue
+        out.append(text[:size])
         if len(out) >= limit:
             break
     return out
+
+
+def _derived_strengths(scores, lang="uz"):
+    """Model kuchli tomon yozmasa — bandlardan xolis xulosa."""
+    info = labels(lang)
+    names = info["crit"]
+    full = [names[key] for key in CRITERIA_KEYS
+            if float(scores.get(key) or 0) >= MAX_PER_BAND]
+    if full:
+        return [info["derived_strengths"].format(names=", ".join(full[:4]))]
+    ranked = [key for key in sorted(CRITERIA_KEYS,
+                                    key=lambda k: float(scores.get(k) or 0),
+                                    reverse=True)
+              if float(scores.get(key) or 0) > 0]
+    if not ranked:
+        return []
+    return [info["derived_strengths_best"].format(
+        names=", ".join(names[key] for key in ranked[:2]))]
+
+
+def _derived_advice(scores, lang="uz"):
+    """Model maslahat yozmasa — past baho olgan bandlar bo'yicha tavsiya."""
+    info = labels(lang)
+    names = info["crit"]
+    items = [f"{names[key]} — {_fmt(scores.get(key))}/2" for key in CRITERIA_KEYS
+             if 0 < float(scores.get(key) or 0) < MAX_PER_BAND]
+    if not items:
+        return []
+    return [info["derived_advice"].format(items="; ".join(items[:6]))]
 
 
 # AI ba'zan to'g'ri so'zni «xato» deb ko'rsatib, tuzatish o'rniga o'sha so'zni
@@ -1236,10 +1280,14 @@ _INVALID_LOWERING = {
 
 
 # Matnda muallifning o'z munosabati borligi (qarashlar bandi uchun).
+# Qo'lyozmada ko'p uchraydigan shakllar ham kiradi: «Shaxsiy fikrimga ko'ra,
+# men ... tarafdoriman», «fikrimcha», «men bu fikrga qo'shilaman».
 _PERSONAL_VIEW_RE = re.compile(
-    r"(mening\s+fikrimcha|menimcha|mening\s+nazarimda|mening\s+fikrim|"
-    r"mening\s+qarashimcha|shaxsan\s+men|bu\s+fikrga\s+qo'shilaman|"
+    r"(mening\s+fikrimcha|menimcha|mening\s+nazarimda|mening\s+fikrim\w*|"
+    r"mening\s+qarashimcha|shaxsiy\s+fikrim\w*|fikrimcha|fikrimga\s+ko'ra|"
+    r"shaxsan\s+men|bu\s+fikrga\s+qo'shilaman|"
     r"men\s+shunday\s+o'ylayman|men\s+[^.;!?]{0,60}deb\s+(hisoblayman|o'ylayman)|"
+    r"men\s+[^.;!?]{0,80}(tarafdoriman|qarshisiman)|"
     r"deb\s+(hisoblayman|o'ylayman)|o'z\s+fikrim)",
     re.IGNORECASE)
 
@@ -1298,6 +1346,16 @@ def _clean_note_claims(note):
     cleaned = pattern.sub(_drop_equal, str(note or ""))
     cleaned = re.sub(r"\(\s*to'g'ri\s*\)", "", cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned).strip(" ,;").strip()
+
+
+# Promptdagi JSON namunasi («qisqa asos», «...») javobga izoh o'rniga ko'chirilib
+# qoladi. Bunday «izoh» bandning past ballini oqlmaydi va hisobotda ko'rinmaydi.
+_PLACEHOLDER_NOTES = {"qisqa asos", "asos", "izoh", "n a", "na", "yoq", "-", "…"}
+
+
+def _is_placeholder_note(note):
+    flat = _plain_cell(note)
+    return not flat or flat in _PLACEHOLDER_NOTES
 
 
 def _score_value(value):
@@ -1459,7 +1517,8 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             mapped_notes[key] = raw_note
     for key in CRITERIA_KEYS:
         note = str(mapped_notes.get(key) or "").strip()
-        notes[key] = _clean_note_claims(re.sub(r"\s+", " ", note))[:200]
+        cleaned = _clean_note_claims(re.sub(r"\s+", " ", note))[:200]
+        notes[key] = "" if _is_placeholder_note(cleaned) else cleaned
 
     script = detect_script(text)
     latin_text = script == "latin"
@@ -1559,10 +1618,16 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         total = 0
     elif flags and flags[0] != "ocr_short":
         total = 2
+    # «Rasmdan to'liq o'qilmadi» (ocr_short) — jazo qoidasi emas, ogohlantirish:
+    # u 1–4 bandlardagi izohsiz 0 larni to'g'rilashga to'sqinlik qilmasligi kerak.
+    # Aks holda yaxshi esse qo'lyozma bo'lib kelganda izohsiz 0 lar bilan
+    # 9,5/24 ko'rinishida chiqib qolardi.
+    blocking = [flag for flag in flags if flag in RULE_FLAGS]
     # «Qismlar» matnda uch qism haqiqatan bo'lsa 2 oladi — buning uchun
-    # AI'ning «bo'limlar yo'q» degan xulosasi asos bo'lmaydi.
-    if not flags and sum(scores.values()) > 0:
-        if words >= MIN_WORDS and all(sections.values()) and scores["qismlar"] < 2:
+    # AI'ning «bo'limlar yo'q» degan xulosasi asos bo'lmaydi. So'zlar soni
+    # qo'lyozmada ishonchsiz o'lchov, shuning uchun unga bog'lanmaydi.
+    if not blocking and sum(scores.values()) > 0:
+        if all(sections.values()) and scores["qismlar"] < 2:
             scores["qismlar"] = 2
             notes["qismlar"] = ""
         # «Shaxsiy fikr aniq ajratilmagan» degan izoh matnda «Mening
@@ -1570,6 +1635,11 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         if (scores["qarashlar"] < 2 and _has_personal_view(text)
                 and _invalid_lowering("qarashlar", notes["qarashlar"])):
             scores["qarashlar"] = 2
+            notes["qarashlar"] = ""
+        # Izohsiz qo'yilgan 0 ham asossiz: nima uchun bajarilmagan deb
+        # hisoblangani ko'rsatilmagan bo'lsa, band 0 da qolmaydi.
+        if scores["qarashlar"] == 0 and not notes["qarashlar"].strip():
+            scores["qarashlar"] = 2 if _has_personal_view(text) else 1
             notes["qarashlar"] = ""
         # Rasmiy ta'rifga zid tushirish («maqol yo'q», «manba yo'q») va
         # matnda bir marta uchraydigan «takror» ayblovi qabul qilinmaydi.
@@ -1586,7 +1656,7 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         total = sum(scores.values())
     # Rasmiy mezon: imlo, tinish, qo'shimcha va so'z qo'llash bandlari xatolar
     # SONI bo'yicha baholanadi, modelning taxminiy bahosi bilan emas.
-    if (not flags and words >= MIN_WORDS and isinstance(data.get("errors"), list)
+    if (not blocking and isinstance(data.get("errors"), list)
             and sum(scores.values()) > 0):
         # Imlo va tinish to'liq rasmiy jadval bo'yicha. Ro'yxatga tushmagan,
         # lekin izohda aytilgan xatolar ham hisobga olinadi: «7 dan ortiq
@@ -1613,6 +1683,11 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     if not any(flag in RULE_FLAGS for flag in flags):
         total = round(sum(scores.values()) * 2) / 2
 
+    # Kuchli tomon va maslahat har qanday modelda ham bo'sh qolmasin: model
+    # yozmasa, bandlarning o'zidan xolis xulosa tuziladi.
+    strengths = _clean_list(data.get("strengths"), 3) or _derived_strengths(scores, lang)
+    advice = _clean_list(data.get("advice"), 3) or _derived_advice(scores, lang)
+
     return {
         "scores": scores,
         "notes": notes,
@@ -1629,8 +1704,8 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         "word_count": words,
         "min_words": MIN_WORDS,
         "errors": errors,
-        "strengths": _clean_list(data.get("strengths"), 4),
-        "advice": _clean_list(data.get("advice"), 4),
+        "strengths": strengths,
+        "advice": advice,
         "review": re.sub(r"\s+", " ", str(data.get("review") or data.get("summary") or "")).strip()[:700],
         "topic": str(topic or "").strip()[:300],
         "language": str(data.get("language") or lang)[:16],
@@ -1869,6 +1944,118 @@ def _merge_reports(first, second):
     return merged
 
 
+def _needs_details(report):
+    """Hisobotda izohsiz past band yoki xatosiz past xato-bandi bormi.
+
+    Bunday holatda model izoh, xato, kuchli tomon va maslahatni yozib
+    tugatmagan bo'ladi — ular alohida, qisqa so'rov bilan to'ldiriladi.
+    Shu bilan javob qaysi modeldan kelganidan qat'i nazar bir xil to'liq
+    bo'ladi.
+    """
+    scores = report.get("scores") or {}
+    notes = report.get("notes") or {}
+    missing = [key for key in CRITERIA_KEYS
+               if float(scores.get(key) or 0) < MAX_PER_BAND
+               and not str(notes.get(key) or "").strip()]
+    if len(missing) >= 2:
+        return True
+    return bool(not (report.get("errors") or [])
+                and any(float(scores.get(key) or 0) < MAX_PER_BAND
+                        for key in ("imlo", "tinish", "qoshimchalar", "soz")))
+
+
+def _detail_richness(report):
+    """Hisobotning to'liqligi: izohlar, xatolar, kuchli tomon va maslahat."""
+    notes = [value for value in (report.get("notes") or {}).values()
+             if str(value or "").strip()]
+    return (len(notes) + len(report.get("errors") or [])
+            + int(bool(report.get("strengths"))) + int(bool(report.get("advice"))))
+
+
+def _merge_details(data, detail):
+    """Asosiy javobga qo'shimcha so'rov natijasini qo'shadi (ballar o'zgarmaydi)."""
+    merged = dict(data or {})
+    raw_notes = merged.get("notes") if isinstance(merged.get("notes"), dict) else {}
+    notes = dict(raw_notes)
+    have = {}
+    for raw_key, note in raw_notes.items():
+        key = _criterion_key(raw_key)
+        if key and str(note or "").strip():
+            have[key] = True
+    for raw_key, note in (detail.get("notes") or {}).items():
+        key = _criterion_key(raw_key)
+        text = str(note or "").strip()
+        if key and text and not have.get(key):
+            notes[raw_key] = text
+            have[key] = True
+    merged["notes"] = notes
+    errors = list(merged.get("errors") or []) if isinstance(merged.get("errors"), list) else []
+    if isinstance(detail.get("errors"), list):
+        errors.extend(detail["errors"])
+    merged["errors"] = errors
+    for field in ("strengths", "advice", "review"):
+        value = detail.get(field)
+        if value and not _clean_list(merged.get(field), 1):
+            merged[field] = value
+    return merged
+
+
+def build_detail_prompt(text, topic="", lang="uz", missing=None, from_image=False):
+    """Ballar allaqachon qo'yilgan: faqat izoh, xato, kuchli tomon va maslahat."""
+    keys = list(missing or CRITERIA_KEYS)
+    ocr_block = (
+        "MATN QO'LYOZMADAN O'QILGAN: qator oxiridagi bo'g'in ko'chirish "
+        "chiziqchalari, harf uzilishlari va ʼ/’/ʻ apostroflari imlo xatosi "
+        "emas.\n\n" if from_image else ""
+    )
+    topic_block = f"ESSE MAVZUSI:\n\"\"\"\n{topic}\n\"\"\"\n\n" if topic else ""
+    return (
+        "Siz ona tili va adabiyot fanidan yozma ish bo'yicha ekspertsiz. Baho "
+        "allaqachon qo'yilgan — uni o'zgartirmang, qayta baholamang.\n\n"
+        "FAQAT QUYIDAGI JSON javobini qaytaring, boshqa matn yozmang:\n"
+        "{\n"
+        '  "notes": {"<band kaliti>": "1-2 jumlalik aniq asos"},\n'
+        '  "errors": [{"quote": "matndagi aniq parcha", "fix": "to\'g\'ri varianti", '
+        '"type": "imlo|tinish|qoshimcha|soz", "rule": "qisqa qoida"}],\n'
+        '  "strengths": ["aniq kuchli tomon"],\n'
+        '  "advice": ["aniq maslahat"]\n'
+        "}\n\n"
+        f"notes — faqat shu bandlar uchun: {', '.join(keys)}\n"
+        "errors — matndagi haqiqiy xatolar (imlo, tinish, qo'shimcha, so'z "
+        "qo'llash). Xato bo'lmasa bo'sh ro'yxat: [].\n"
+        "strengths — 2-3 ta, matndan dalil bilan. advice — 2-3 ta, aniq va "
+        "bajariladigan.\n\n"
+        "Qoidalar: matnda yo'q xatoni o'ylab topmang; ustidan chizilgan so'z "
+        "yoki gap o'chirilgan hisoblanadi — uni xato sifatida ko'rsatmang; "
+        "so'zning boshqa shakli (-lar, -lik, -ning) imlo xatosi emas; quote — "
+        "matndagi aynan parcha; tuzatish maydoniga faqat to'g'ri so'zni yozing.\n\n"
+        f"{ocr_block}"
+        f"{topic_block}"
+        f'ESSE MATNI:\n"""\n{text}\n"""'
+    )
+
+
+async def _request_details(body, topic, lang, report, from_image=False):
+    """Etishmayotgan izoh, xato, kuchli tomon va maslahatni so'raydi."""
+    import ai_api
+    missing = [key for key in CRITERIA_KEYS
+               if not str((report.get("notes") or {}).get(key) or "").strip()]
+    prompt = build_detail_prompt(body, topic, lang, missing or None, from_image=from_image)
+    system = ("Siz ona tili va adabiyot fanidan yozma ishni baholovchi ekspertsiz. "
+              "Faqat JSON obyekt qaytarasiz.")
+    try:
+        async with _gate("analyze", ANALYZE_CONCURRENCY):
+            raw = await ai_api._chat_complete(prompt, system=system, max_tokens=1800,
+                                              temperature=0.2)
+    except Exception as exc:
+        print(f"[check] qo'shimcha so'rov xatosi: {type(exc).__name__}: {exc}", flush=True)
+        return None
+    data = _parse_json_object(raw)
+    if not data:
+        print(f"[check] qo'shimcha JSON o'qilmadi: {str(raw)[:160]}", flush=True)
+    return data
+
+
 def _unscored(report):
     """Matn yaroqli, lekin AI barcha bandlarga 0 qo'ygan — ishonchsiz natija."""
     return (float(report.get("total") or 0) == 0
@@ -1932,6 +2119,17 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False):
         if _unscored(report):
             print("[check] AI baholay olmadi — ball qo'yilmaydi", flush=True)
             return not_graded(body, lang, topic, "no_scores")
+    # Zaif model javobni to'liq yozib tugatmaydi: izohlar, xatolar, kuchli tomon
+    # va maslahat bo'sh qoladi. Ular alohida qisqa so'rov bilan to'ldiriladi —
+    # shunda hisobot qaysi model javob berganidan qat'i nazar bir xil bo'ladi.
+    if _needs_details(report):
+        print("[check] izoh/xato/maslahat to'ldiriladi", flush=True)
+        detail = await _request_details(body, topic, lang, report, from_image=from_image)
+        if detail:
+            candidate = normalize_report(_merge_details(data, detail), body, lang, topic,
+                                         from_image=from_image)
+            if _detail_richness(candidate) > _detail_richness(report):
+                report = candidate
     return report
 
 
@@ -2000,7 +2198,13 @@ def format_report(report, lang="uz"):
             if detail:
                 lines.append(f"      {detail}")
     else:
-        lines.append(info["no_errors"])
+        # «Xato topilmadi» faqat imlo, tinish, qo'shimcha va so'z qo'llash
+        # bandlari to'liq bo'lsa to'g'ri bo'ladi — aks holda hisobot o'ziga zid
+        # ko'rinadi («xato yo'q», lekin band 1/2).
+        error_bands = ("imlo", "tinish", "qoshimchalar", "soz")
+        clean = all(float((report.get("scores") or {}).get(key) or 0) >= MAX_PER_BAND
+                    for key in error_bands)
+        lines.append(info["no_errors"] if clean else info["no_errors_note"])
     if report["strengths"]:
         lines.append("")
         lines.append(f"✅ {info['strengths']}:")

@@ -442,6 +442,57 @@ async def entity_source(topic, langs, gen_lang="uz", max_chars=4000, full=False)
     return {}
 
 
+DDG_API = "https://api.duckduckgo.com/"
+
+
+def ddg_page(payload, max_chars=2500, lang="uz"):
+    """DuckDuckGo abstraktidan fakt sahifasi (sof funksiya, test uchun)."""
+    if not isinstance(payload, dict):
+        return {}
+    text = str(payload.get("AbstractText") or "").strip()
+    heading = str(payload.get("Heading") or "").strip()
+    url = str(payload.get("AbstractURL") or "").strip()
+    if len(text) < 80:
+        # Ba'zan asosiy abstrakt bo'sh, javobning o'zi «RelatedTopics» ichida bo'ladi.
+        snippets = []
+        for item in payload.get("RelatedTopics") or []:
+            entries = item.get("Topics") if isinstance(item, dict) and item.get("Topics") else [item]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                snippet = str(entry.get("Text") or "").strip()
+                if len(snippet) >= 80:
+                    snippets.append(snippet)
+        text = " ".join(snippets)
+    if len(text) < 80:
+        return {}
+    return {"found": True, "lang": str(lang or "uz").lower(),
+            "title": heading or normalize(text[:80]), "text": text[:max_chars],
+            "image": "", "url": url, "source": "duckduckgo"}
+
+
+async def second_source(topic, lang="uz", max_chars=2500):
+    """Ikkinchi fakt manbai: Wikipedia/Wikidata topilmasa, umumiy ensiklopedik javob.
+
+    Faqat tekshiriladigan umumiy ma'lumot uchun ishlatiladi; matn tanlangan tilda
+    qayta yoziladi va havola manba sifatida ko'rsatiladi.
+    """
+    phrase = normalize(topic)
+    if len(phrase) < 2:
+        return {}
+    params = {"q": phrase, "format": "json", "no_html": 1, "skip_disambig": 1}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12),
+                                         headers={"User-Agent": USER_AGENT}) as session:
+            data = await _get(session, DDG_API, params)
+    except Exception:
+        return {}
+    page = ddg_page(data, max_chars=max_chars, lang=lang)
+    if page.get("found"):
+        return page
+    return {}
+
+
 async def fetch(topic, langs, gen_lang="uz", max_chars=4000, full=False):
     """Facts for the topic: the article, in the deck's language when it exists."""
     gen_lang = str(gen_lang or "uz").lower()

@@ -17,6 +17,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 import database as db
 import essay_checker
+from keyboards import _paint
 from chat_format import split_text
 from states import Check
 from texts import t
@@ -49,17 +50,15 @@ async def _lang(user_id):
 
 
 def _retry_kb(lang):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("check_again", lang), callback_data="check:start",
-                              style="success")],
-    ])
+    return InlineKeyboardMarkup(inline_keyboard=_paint([
+        [InlineKeyboardButton(text=t("check_again", lang), callback_data="check:start")],
+    ]))
 
 
 def _topic_kb(lang):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("check_topic_skip", lang), callback_data="check:no_topic",
-                              style="primary")],
-    ])
+    return InlineKeyboardMarkup(inline_keyboard=_paint([
+        [InlineKeyboardButton(text=t("check_topic_skip", lang), callback_data="check:no_topic")],
+    ]))
 
 
 async def _redirect_menu(message, state):
