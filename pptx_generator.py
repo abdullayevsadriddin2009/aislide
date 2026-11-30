@@ -1202,10 +1202,16 @@ def _content_slide(prs, th, lang, item, index, total, design_key, images, topic,
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     variants = CONTENT_LAYOUTS.get(design_key) or CONTENT_LAYOUTS["modern"]
     n = max(0, index - 3)
-    gallery = [src for src in (images or []) if _valid_image_source(src)]
+    slots = list(images or [])
+    gallery = [src for src in slots if _valid_image_source(src)]
     # images[0] is the cover photo, so body slides start one place later; otherwise
-    # the cover picture reappears on the first content slide.
-    image = gallery[(n + 1) % len(gallery)] if gallery else None
+    # the cover picture reappears on the first content slide. A slide whose own
+    # photo is missing keeps its empty slot (the design draws its labelled image
+    # area) instead of borrowing another slide's picture.
+    if n + 1 < len(slots):
+        image = slots[n + 1] if _valid_image_source(slots[n + 1]) else None
+    else:
+        image = gallery[(n + 1) % len(gallery)] if gallery else None
     variants[n % len(variants)](slide, th, lang, item or {}, index, total, image, gallery,
                                 str(topic), str(subject))
     return slide
@@ -1213,8 +1219,11 @@ def _content_slide(prs, th, lang, item, index, total, design_key, images, topic,
 
 def _cover(prs, theme, lang, topic, subject, author, total, images=None, description=""):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    gallery = [src for src in (images or []) if _valid_image_source(src)]
-    image = gallery[0] if gallery else _fallback_visual_bytes(topic, lang, theme)
+    slots = list(images or [])
+    gallery = [src for src in slots if _valid_image_source(src)]
+    image = (slots[0] if slots and _valid_image_source(slots[0]) else None) \
+        or (gallery[0] if gallery else None) \
+        or _fallback_visual_bytes(topic, lang, theme)
     builder = {"arc": _cover_modern, "bubbles": _cover_neon, "hex": _cover_amber,
                "shapes": _cover_pop, "leaf": _cover_nature, "frame": _cover_elegant}.get(
         theme.get("decorate"), _cover_modern)
@@ -1428,7 +1437,10 @@ def generate_pptx(topic: str, subject: str, lang: str, design_key: str, slide_co
     # Only real downloaded photos are used on content slides. When none are
     # available the layouts draw their labeled "image area" slot instead of a
     # blank dark plate, and the cover uses a themed abstract backdrop.
-    image_sources = [source for source in (images or []) if _valid_image_source(source)]
+    # Slaydlar rasmi o'z joyida turadi (rad etilgan foto uchun `None`), shuning
+    # uchun bitta surat boshqa slaydga ko'chib ketmaydi.
+    image_slots = list(images or [])
+    image_sources = [source for source in image_slots if _valid_image_source(source)]
     entries = list(slides_content or [])
     while len(entries) < body_count:
         n = len(entries) + 1
@@ -1441,12 +1453,12 @@ def generate_pptx(topic: str, subject: str, lang: str, design_key: str, slide_co
         desc = first_content[0] if first_content else ""
 
     _cover(prs, th, lc, str(topic), str(subject), str(author or "").strip(), total,
-           images=image_sources, description=desc)
+           images=image_slots, description=desc)
     _overview_slide(prs, th, lc, str(topic), str(subject), entries, total)
     for i, item in enumerate(entries):
         item = item if isinstance(item, dict) else {}
         actual_slide_number = i + 3
-        _content_slide(prs, th, lc, item, actual_slide_number, total, key, image_sources, str(topic), str(subject))
+        _content_slide(prs, th, lc, item, actual_slide_number, total, key, image_slots, str(topic), str(subject))
     _closing_slide(prs, th, lc, str(topic), str(subject), entries, total,
                    credits=_image_credits(image_sources))
     for slide in prs.slides:

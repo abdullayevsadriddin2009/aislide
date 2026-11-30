@@ -2519,6 +2519,50 @@ async def _wiki_image(topic, lang="en"):
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 
+# Bitta taqdimotda o'nlab Commons so'rovi parallel ketadi va Wikimedia 429
+# bilan javob beradi (logda "Commons search HTTP 429" shundan). So'rovlar kichik
+# navbatga qo'yiladi, orasida qisqa tanaffus bo'ladi va 429 da kutib qayta
+# uriniladi — aks holda rasmlar umuman topilmay, slaydlar bo'sh qoladi.
+_COMMONS_GATE = asyncio.Semaphore(3)
+_COMMONS_STATE = {"at": 0.0}
+_COMMONS_GAP = 0.15
+
+
+async def _commons_json(params, attempts=3, total=15):
+    """Commons API so'rovi: navbat, tanaffus, 429/5xx da qayta urinish."""
+    for attempt in range(max(1, int(attempts))):
+        status, retry, data = 0, None, None
+        async with _COMMONS_GATE:
+            gap = _COMMONS_GAP - (time.time() - _COMMONS_STATE["at"])
+            if gap > 0:
+                await asyncio.sleep(gap)
+            _COMMONS_STATE["at"] = time.time()
+            try:
+                async with aiohttp.ClientSession(
+                        timeout=aiohttp.ClientTimeout(total=total),
+                        headers={"User-Agent": USER_AGENT}) as session:
+                    async with session.get(COMMONS_API, params=params) as resp:
+                        status = resp.status
+                        if status == 200:
+                            data = await resp.json(content_type=None)
+                        elif status == 429:
+                            retry = resp.headers.get("Retry-After")
+            except Exception as exc:
+                _log(f"Commons so'rovi xato: {type(exc).__name__}")
+        if data is not None:
+            return data
+        if status not in (429, 500, 502, 503, 504):
+            if status:
+                _log(f"Commons search HTTP {status}")
+            return None
+        if attempt + 1 >= attempts:
+            if status:
+                _log(f"Commons search HTTP {status}")
+            return None
+        wait = float(retry) if str(retry or "").strip().isdigit() else 1.2 * (attempt + 1)
+        await asyncio.sleep(min(8.0, wait))
+    return None
+
 # Credit line per chosen Commons photo, filled while scoring and read when the
 # file is saved, so the deck can attribute the photographer and the licence.
 _IMAGE_CREDITS: dict[str, str] = {}
@@ -2605,18 +2649,8 @@ async def _commons_images(query, count=20):
         "iiurlwidth": 1600,
         "format": "json", "formatversion": 2,
     }
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
-                                         headers={"User-Agent": USER_AGENT}) as session:
-            async with session.get(COMMONS_API, params=params) as resp:
-                if resp.status != 200:
-                    _log(f"Commons search HTTP {resp.status}")
-                    return []
-                data = await resp.json(content_type=None)
-        return _commons_results(data)
-    except Exception as exc:
-        _log(f"Wikimedia Commons image search failed: {exc}")
-        return []
+    data = await _commons_json(params)
+    return _commons_results(data) if data else []
 
 
 def _commons_results(data):
@@ -2781,17 +2815,10 @@ async def _commons_category_search(phrase, count=20):
         "action": "query", "list": "search", "srsearch": raw,
         "srnamespace": 14, "srlimit": 10, "format": "json", "formatversion": 2,
     }
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
-                                         headers={"User-Agent": USER_AGENT}) as session:
-            async with session.get(COMMONS_API, params=params) as resp:
-                if resp.status != 200:
-                    return []
-                data = await resp.json(content_type=None)
-        titles = [str(item.get("title") or "") for item in (data.get("query", {}).get("search") or [])]
-    except Exception as exc:
-        _log(f"Commons category search failed ({raw}): {type(exc).__name__}")
+    data = await _commons_json(params)
+    if not data:
         return []
+    titles = [str(item.get("title") or "") for item in (data.get("query", {}).get("search") or [])]
     names = []
     for title in titles:
         if not title.startswith("Category:"):
@@ -2937,17 +2964,10 @@ async def _commons_depicts_images(qid, count=20):
         "prop": "imageinfo", "iiprop": "url|mime|size|extmetadata",
         "iiurlwidth": 1600, "format": "json", "formatversion": 2,
     }
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
-                                         headers={"User-Agent": USER_AGENT}) as session:
-            async with session.get(COMMONS_API, params=params) as resp:
-                if resp.status != 200:
-                    return []
-                data = await resp.json(content_type=None)
-        return [dict(item, src="commons_depicts") for item in _commons_results(data)]
-    except Exception as exc:
-        _log(f"Commons depicts lookup failed ({qid}): {type(exc).__name__}")
+    data = await _commons_json(params)
+    if not data:
         return []
+    return [dict(item, src="commons_depicts") for item in _commons_results(data)]
 
 
 OPENVERSE_API = "https://api.openverse.org/v1/images/"
@@ -3018,17 +3038,10 @@ async def _commons_category_images(name, count=15):
         "prop": "imageinfo", "iiprop": "url|mime|size|extmetadata",
         "iiurlwidth": 1600, "format": "json", "formatversion": 2,
     }
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
-                                         headers={"User-Agent": USER_AGENT}) as session:
-            async with session.get(COMMONS_API, params=params) as resp:
-                if resp.status != 200:
-                    return []
-                data = await resp.json(content_type=None)
-        return [dict(item, src="commons_category") for item in _commons_results(data)]
-    except Exception as exc:
-        _log(f"Commons category lookup failed ({category}): {type(exc).__name__}")
+    data = await _commons_json(params)
+    if not data:
         return []
+    return [dict(item, src="commons_category") for item in _commons_results(data)]
 
 
 async def _pixabay_images(query):

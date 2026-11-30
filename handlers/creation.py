@@ -164,8 +164,46 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
     )
     topic_pool = sorted(dict.fromkeys(url for group in pool_groups for url in (group or [])),
                         key=grade_rank)
-    groups = await asyncio.gather(
-        *(search(queries[index], keywords[index], 6) for index in range(1, len(queries))))
+    # Har bir slayd uchun sarlavhadan tashqari uning asosiy entitetlari ham
+    # qidiriladi: "Tahlil va natijalar" kabi sarlavha o'zi bo'yicha foto
+    # topmaydi, Wikipedia taklif qilgan aniq nom esa mavzuning obyektiga olib
+    # boradi. Nomlar tarjima qilinmaydi — foydalanuvchi tilidagi Vikipediya
+    # bergan nomlar ishlatiladi.
+    try:
+        guesses = await asyncio.gather(
+            *(related_keywords(title, lang, limit=4) for title in titles),
+            return_exceptions=True)
+    except Exception as exc:
+        print(f"[creation] entitet qidiruvi ishlamadi: {exc}", flush=True)
+        guesses = []
+    used_terms = {str(query).casefold() for query in queries}
+    entity_budget = 12
+    slide_terms = []
+    for index, title in enumerate(titles):
+        terms = [title]
+        guess = guesses[index] if index < len(guesses) else None
+        if not isinstance(guess, Exception) and guess:
+            for term in guess:
+                candidate = re.sub(r"\s+", " ", str(term or "")).strip(" .,:;!?\"'")
+                if (len(candidate) < 5 or candidate.casefold() in used_terms
+                        or entity_budget <= 0):
+                    continue
+                used_terms.add(candidate.casefold())
+                terms.append(candidate)
+                entity_budget -= 1
+                if len(terms) >= 3:
+                    break
+        slide_terms.append(terms)
+
+    flat_searches = [search(term, term, 6) for terms in slide_terms for term in terms]
+    flat_results = await asyncio.gather(*flat_searches) if flat_searches else []
+    groups, cursor = [], 0
+    for terms in slide_terms:
+        merged = []
+        for _term in terms:
+            merged.extend(flat_results[cursor] or [])
+            cursor += 1
+        groups.append(list(dict.fromkeys(merged)))
 
     used, slot_urls = set(), []
 
@@ -179,8 +217,7 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
     # A photo confirmed to show the subject gets the cover; one that carries the
     # topic in its file name is the second choice, themed artwork the last.
     cover_url = (take(cover_urls, ("A",)) or take(topic_pool, ("A",))
-                 or take(cover_urls) or take(topic_pool)
-                 or take(topic_pool, ("A", "B", "")))
+                 or take(cover_urls) or take(topic_pool))
     for group in groups:
         # The deck's own subject first: a picture found through a heading such as
         # "Tahlil va natijalar" is what put unrelated photos into slides. A
@@ -206,8 +243,9 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
             slot_urls[index] = None
     for index in range(len(slot_urls)):
         if not slot_urls[index]:
-            # Oxirgi chora: bahosi pastroq bo'lsa ham mavzuga tegishli rasm.
-            slot_urls[index] = take(leftovers) or take(leftovers, ("A", "B", ""))
+            # Faqat tasdiqlangan (A) yoki nomida mavzu so'zi bor (B) rasm.
+            # Tasdiqlanmagan surat noto'g'ri rasm degani.
+            slot_urls[index] = take(leftovers)
 
     distinct = len({url for url in ([cover_url] + slot_urls) if url})
     if distinct < min(5, 1 + slide_slots):
@@ -237,7 +275,7 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         leftovers = sorted(dict.fromkeys(leftovers), key=grade_rank)
         for index in range(len(slot_urls)):
             if not slot_urls[index]:
-                slot_urls[index] = take(leftovers) or take(leftovers, ("A", "B", ""))
+                slot_urls[index] = take(leftovers)
         if not cover_url:
             cover_url = take(leftovers)
 
@@ -283,6 +321,64 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
             if path:
                 downloaded[index] = path
                 break
+
+    # Yuklab olingan har bir foto AI vision bilan tekshiriladi: fayl nomi va
+    # Commons tegi mavzuga mos bo'lsa ham, rasmning o'zi boshqa narsani
+    # ko'rsatishi mumkin (shaxs nomidagi ko'cha, maktab binosi, gerb). Mos
+    # bo'lmagan foto mavzuning boshqa fotosi bilan almashtiriladi; topilmasa
+    # o'sha slaydda rasm qoldirilmaydi.
+    try:
+        import image_verify
+        verify_image = image_verify.verify
+    except Exception as exc:
+        print(f"[creation] vision tekshiruvi yuklanmadi: {exc}", flush=True)
+        verify_image = None
+    labels = [topic_text] + list(titles[:slide_slots])
+
+    async def approve(index):
+        """Rasmni vision bilan tasdiqlaydi, nomuvofiqini almashtiradi."""
+        if verify_image is None or index not in downloaded:
+            return True
+        label = labels[index] if index < len(labels) else topic_text
+        verdict = await verify_image(downloaded[index], topic_text, label, lang)
+        if verdict is not False:
+            return True
+        while spare:
+            # Nomzod bir xil fayl nomiga yoziladi: rad etilgan rasmning o'rni
+            # yangi foto bilan almashadi.
+            alt = await download_one(index, spare.pop(0))
+            if not alt:
+                continue
+            verdict = await verify_image(alt, topic_text, label, lang)
+            if verdict is not False:
+                return True
+        print(f"[creation] mavzuga mos rasm topilmadi: {str(label)[:60]}", flush=True)
+        return False
+
+    checked_indexes = [index for index in range(1 + slide_slots) if index in downloaded]
+    checked = await asyncio.gather(*(approve(index) for index in checked_indexes)) if checked_indexes else []
+    approved = dict(zip(checked_indexes, checked))
+
+    # Rasm qolmagan slaydlar uchun qo'shimcha nomzodlar: bular metadata bo'yicha
+    # to'liq tasdiqlanmagan (masalan Commonsda mavzu so'zi tegida uchragan)
+    # suratlar. Ular faqat vision aniq «ha» desa qo'yiladi — shubhali rasm
+    # hech qachon slaydga chiqmaydi.
+    missing = [index for index in range(1 + slide_slots) if not approved.get(index)]
+    if verify_image is not None and missing:
+        async def fill(index):
+            label = labels[index] if index < len(labels) else topic_text
+            for _attempt in range(3):
+                if not spare:
+                    return
+                candidate_url = spare.pop(0)
+                alt = await download_one(index, candidate_url)
+                if not alt:
+                    continue
+                if await verify_image(alt, topic_text, label, lang) is True:
+                    approved[index] = True
+                    return
+
+        await asyncio.gather(*(fill(index) for index in missing))
     fallback_path = None
 
     def fallback_visual():
@@ -321,12 +417,16 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
             print(f"[creation] fallback image generation failed: {exc}", flush=True)
         return fallback_path
 
-    # Cover first, then one entry per body slide so each layout gets its own photo.
+    # Cover first, then one entry per body slide, joyi saqlangan holda: mos rasm
+    # topilmagan slaydda foto o'rniga dizaynning "rasm joyi" ko'rsatiladi va
+    # boshqa slaydning surati o'sha yerga ko'chirilmaydi.
     paths = []
     for index in range(1 + slide_slots):
-        path = downloaded.get(index) or fallback_visual()
-        if path:
-            paths.append(path)
+        path = downloaded.get(index) if approved.get(index, False) else None
+        if not path and index == 0:
+            # Muqova hech qachon bo'sh qolmaydi: mavzu nomi yozilgan vizual.
+            path = fallback_visual()
+        paths.append(path)
     return paths
 
 async def _lang(uid):
