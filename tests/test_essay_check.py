@@ -777,6 +777,43 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertNotIn("azosi", report["notes"]["qoshimchalar"])
         self.assertIn("tazyiqqa", report["notes"]["qoshimchalar"])
 
+    def test_apostrophe_only_correction_is_not_an_error(self):
+        # «zoye» o'zbek imlosida to'g'ri yoziladi: model unga apostrof qo'shib
+        # «zo'ye» qilgan bo'lsa, bu xato emas va banddan ball yechilmaydi.
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "zoye", "fix": "zo'ye", "type": "imlo"}]}
+        report = ec.normalize_report(data, LONG_TEXT + " zoye", "uz")
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["scores"]["imlo"], 2)
+
+    def test_synonym_replacement_is_not_a_spelling_error(self):
+        # «tahsil» to'g'ri so'z; uni «ta'lim» ga almashtirish imlo tuzatishi emas.
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "tahsil", "fix": "ta'lim", "type": "imlo"}]}
+        report = ec.normalize_report(data, LONG_TEXT + " tahsil", "uz", from_image=True)
+        self.assertEqual(report["errors"], [])
+
+    def test_review_does_not_contradict_the_criteria_table(self):
+        # Tuzilma 2/2 va uch qism ham ✅ bo'lsa, taqriz «tuzilishi buzilgan»
+        # deb yozmasligi kerak.
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "sections": {"kirish": True, "asosiy": True, "xulosa": True},
+                "review": "Matn mavzuga mos, lekin tuzilishi jiddiy buzilgan. "
+                          "Xulosa boshida, kirish va asosiy qism oxirida joylashgan.",
+                "advice": ["Imloni tekshiring."]}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertNotIn("buzilgan", report["review"])
+        self.assertIn("24/24", report["review"])
+
+    def test_full_score_band_does_not_keep_a_many_errors_note(self):
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "notes": {"imlo": "Ko'plab imlo xatolari mavjud",
+                          "soz": "Leksik birliklar to'g'ri tanlangan"},
+                "sections": {"kirish": True, "asosiy": True, "xulosa": True}}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertEqual(report["notes"]["imlo"], "")
+        self.assertIn("to'g'ri", report["notes"]["soz"])
+
     def test_pasted_paragraphs_with_indentation_are_detected(self):
         # Telegramdan ko'chirilganda xatboshilar bo'sh qator bilan emas, faqat
         # chekinish bilan boshlanadi — esse bitta xatbosh bo'lib qolmasin.

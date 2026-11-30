@@ -1102,6 +1102,22 @@ def _plain_cell(value):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _letters_only(value):
+    """Faqat harflar: apostrof, bo'sh joy va tinish belgilari tashlanadi."""
+    return re.sub(r"[^\w]", "", str(value or "").casefold())
+
+
+def _apostrophe_only_change(quote, fix):
+    """«zoye» → «zo'ye» kabi faqat apostrof qo'shgan «tuzatish» xato emas.
+
+    O'zbek lotin imlosida «zoye», «savdo» kabi so'zlar apostrofsiz yoziladi;
+    model ularga apostrof qo'shib «xato» deb ko'rsatgan bo'lsa, matn aslida
+    to'g'ri va bu yozuv hisobotga ham, ballga ham kirmasligi kerak.
+    """
+    left, right = _letters_only(quote), _letters_only(fix)
+    return bool(left) and left == right and str(quote or "") != str(fix or "")
+
+
 def _is_fake_error(quote, fix):
     """Xato deb ko'rsatilgan, lekin aslida tuzatish bermagan yozuv."""
     raw = str(fix or "").casefold()
@@ -1499,6 +1515,134 @@ def baseline_scores(text):
     return scores
 
 
+# Izohda qolib ketgan, lekin ro'yxatdan chiqarilgan «xato» juftliklari:
+# «tahsil → ta'lim» kabi to'qib chiqarilgan tuzatishlar hisobotda xato
+# ro'yxatida ko'rinmasa, izohda ham turmasligi kerak.
+_NOTE_PAIR_RE = re.compile(
+    r"[«\"‘“]([^«»\"“”‘’]{2,60})[»\"”’]\s*(?:→|->|o[ʻ’']rniga|o‘rniga)\s*"
+    r"[«\"‘“]([^«»\"“”‘’]{2,60})[»\"”’]")
+
+
+def _strip_dropped_pairs(note, dropped_quotes):
+    """Izohdan ro'yxatdan chiqarilgan «xato → tuzatish» juftliklarini olib tashlaydi."""
+    def replace(match):
+        left = _flat_text(match.group(1))
+        if left and any(left in quote for quote in dropped_quotes):
+            return ""
+        return match.group(0)
+
+    cleaned = _NOTE_PAIR_RE.sub(replace, str(note or ""))
+    cleaned = re.sub(r"\s+([,;:.!?])", r"\1", cleaned)
+    cleaned = re.sub(r"[,;:]\s*[,;:]", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip(" ,;:—-")
+
+
+# Taqriz modeldan keladi va bandlar jadvaliga zid gap yozishi mumkin: tuzilma
+# «✅✅✅» va 2/2 bo'lsa ham «tuzilishi buzilgan, xulosa boshida» deb. Hisobot
+# o'z-o'ziga zid ko'rinmasligi uchun zid gaplar olib tashlanadi.
+_STRUCTURE_CLAIM_RE = re.compile(
+    r"(tuzilish|tuzilma|kompozitsiya|asosiy\s+qism|kirish|xulosa|abzats|paragraf|"
+    r"структур|композиц|введен|заключен|абзац|"
+    r"structur|introduction|conclusion|paragraph)", re.IGNORECASE)
+_LOGIC_CLAIM_RE = re.compile(
+    r"(mantiq|izchillik|bog[‘'ʻ]lanish|ketma-ketlik|"
+    r"логик|последовательн|связ|"
+    r"logic|coheren|consisten)", re.IGNORECASE)
+_SPELLING_CLAIM_RE = re.compile(
+    r"(imlo|orfograf|savod|орфограф|spelling)", re.IGNORECASE)
+_EVIDENCE_CLAIM_RE = re.compile(
+    r"(dalil|statistik|raqam|manba|misol|adabiyot|"
+    r"доказательств|статистик|источник|пример|"
+    r"evidence|statistic|source|example)", re.IGNORECASE)
+_NEGATIVE_CLAIM_RE = re.compile(
+    r"(buzil|buzuq|noto[‘'ʻ]g[‘'ʻ]ri|tartibsiz|aralash|chalkash|jiddiy|"
+    r"qayta\s+tuz|qayta\s+ko[‘'ʻ]rib|yetarli\s+emas|keltirilmagan|ko[‘'ʻ]rsatilmagan|"
+    r"ifodalanmagan|yo[‘'ʻ]q\b|emas\b|kam\b|zaif|bo[‘'ʻ]lmagan|joylashgan|"
+    r"нарушен|неверн|отсутств|перестав|недостаточ|"
+    r"broken|wrong|missing|reorder|reversed|insufficient|lacks|weak)",
+    re.IGNORECASE)
+
+# Izohdagi «ko'plab xatolar», «7 ta xato» kabi sonli da'vo.
+_ERROR_COUNT_CLAIM_RE = re.compile(
+    r"(xatolar\w*[^.;]*\b(ko[‘'ʻ]p|ko[‘'ʻ]plab|juda)|"
+    r"(ko[‘'ʻ]p|ko[‘'ʻ]plab)[^.;]*xato\w*|[0-9]+\s*(?:ta\s*)?xato\w*|"
+    r"ошиб\w*[^.;]*(много|более|множество)|[0-9]+\s*ошиб\w*|"
+    r"many\s+errors|[0-9]+\s*errors?)", re.IGNORECASE)
+
+_REVIEW_FALLBACK = {
+    "uz": ("Umuman olganda, ish {total}/{max} ball to‘pladi. Kuchli bandlar: {best}. "
+           "Past baho olgan bandlar: {worst}. {advice}"),
+    "ru": ("В целом работа набрала {total}/{max} баллов. Сильные критерии: {best}. "
+           "Слабые критерии: {worst}. {advice}"),
+    "en": ("Overall the work scored {total}/{max}. Strong criteria: {best}. "
+           "Weakest criteria: {worst}. {advice}"),
+    "tr": ("Genel olarak çalışma {total}/{max} puan aldı. Güçlü ölçütler: {best}. "
+           "Zayıf ölçütler: {worst}. {advice}"),
+    "de": ("Insgesamt erreichte die Arbeit {total}/{max} Punkte. Starke Kriterien: {best}. "
+           "Schwache Kriterien: {worst}. {advice}"),
+    "fr": ("Au total, le travail a obtenu {total}/{max}. Critères forts : {best}. "
+           "Critères faibles : {worst}. {advice}"),
+}
+
+
+def _fallback_review(scores, total, lang, advice=None):
+    """Ballar jadvalidan tuzilgan, hech qachon zid bo'lmagan taqriz."""
+    info = labels(lang)
+    names = info["crit"]
+    ordered = sorted(scores.items(), key=lambda pair: (-float(pair[1] or 0), pair[0]))
+    best = ", ".join(names.get(key, key) for key, value in ordered[:2]
+                     if float(value or 0) >= MAX_PER_BAND) or "—"
+    weak_pairs = [(key, value) for key, value in ordered if float(value or 0) < MAX_PER_BAND]
+    weak_pairs.sort(key=lambda pair: (float(pair[1] or 0), pair[0]))
+    worst = ", ".join(f"{names.get(key, key)} ({_fmt(value)}/2)"
+                      for key, value in weak_pairs[:2]) or "—"
+    tip = (advice or [""])[0]
+    template = _REVIEW_FALLBACK.get(str(lang or "en").lower(), _REVIEW_FALLBACK["en"])
+    return template.format(total=_fmt(total), max=MAX_TOTAL, best=best, worst=worst,
+                           advice=tip).strip()
+
+
+def _consistent_review(review, scores, sections, errors, total, lang, advice=None):
+    """Taqrizni bandlar jadvaliga moslashtiradi: zid gaplar olib tashlanadi."""
+    text = re.sub(r"\s+", " ", str(review or "")).strip()
+    if not text:
+        return _fallback_review(scores, total, lang, advice)
+    complete_structure = (all(bool((sections or {}).get(key)) for key in ("kirish", "asosiy", "xulosa"))
+                          and float((scores or {}).get("qismlar") or 0) >= MAX_PER_BAND)
+    logic_ok = (float((scores or {}).get("mantiq") or 0) >= MAX_PER_BAND
+                and float((scores or {}).get("izchillik") or 0) >= MAX_PER_BAND)
+    spelling_ok = float((scores or {}).get("imlo") or 0) >= MAX_PER_BAND
+    evidence_ok = float((scores or {}).get("dalillar") or 0) >= MAX_PER_BAND
+    view_ok = float((scores or {}).get("qarashlar") or 0) >= MAX_PER_BAND
+    no_errors = not (errors or [])
+
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        chunk = sentence.strip()
+        if not chunk:
+            continue
+        negative = bool(_NEGATIVE_CLAIM_RE.search(chunk))
+        if negative and complete_structure and _STRUCTURE_CLAIM_RE.search(chunk):
+            continue
+        if negative and logic_ok and _LOGIC_CLAIM_RE.search(chunk):
+            continue
+        if negative and spelling_ok and _SPELLING_CLAIM_RE.search(chunk):
+            continue
+        if negative and evidence_ok and _EVIDENCE_CLAIM_RE.search(chunk):
+            continue
+        if negative and view_ok and re.search(r"(shaxsiy|muallif|автор|личн)", chunk, re.IGNORECASE) \
+                and re.search(r"(fikr|qarash|munosabat|мнени|позици|opinion|view)", chunk, re.IGNORECASE):
+            continue
+        if no_errors and re.search(r"(xatolar|xato\s+ko[‘'ʻ]p|ошиб|errors?)", chunk, re.IGNORECASE) \
+                and negative:
+            continue
+        kept.append(chunk)
+    joined = " ".join(kept).strip()
+    if len(joined) < 40:
+        return _fallback_review(scores, total, lang, advice)
+    return joined[:700]
+
+
 def normalize_report(data, text, lang="uz", topic="", from_image=False):
     """AI javobini rasmiy qoidalar bilan tekshirilgan hisobotga aylantiradi.
 
@@ -1528,6 +1672,9 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # turmasligi kerak.
     counted = {}
     seen = set()
+    # Ro'yxatdan chiqarilgan «xato» parchalari: izohlarda ularga havola
+    # qolmasligi kerak.
+    dropped = set()
     for item in (data.get("errors") or [])[:MAX_ERRORS]:
         if not isinstance(item, dict):
             continue
@@ -1536,20 +1683,25 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         if not quote and not fix:
             continue
         if (_is_fake_error(quote, fix)
+                or _apostrophe_only_change(quote, fix)
                 or _bad_correction(quote, fix, latin_text=latin_text)
                 or _broken_word_break(quote, fix)):
+            dropped.add(_flat_text(quote))
             continue
         # Matnda bo'lmagan parcha — OCR xatosi yoki to'qib chiqarilgan so'z.
         if quote and not _quote_in_text(quote, text):
+            dropped.add(_flat_text(quote))
             continue
         kind = _flat_text(item.get("type") or "imlo")[:24] or "imlo"
         kind = _TYPE_ALIASES.get(kind, kind)
         # Tuzatish o'rniga izoh yozilgan yoki faqat so'z oxiri o'zgargan bo'lsa,
         # bu haqiqiy imlo xatosi emas — ro'yxatga ham, ballga ham kirmaydi.
         if _explanation_fix(fix) or (kind == "imlo" and _suffix_only_change(quote, fix)):
+            dropped.add(_flat_text(quote))
             continue
         if from_image and (_space_break_artifact(quote, fix)
                            or _merged_word_artifact(quote)):
+            dropped.add(_flat_text(quote))
             continue
         # «emish» → «e'tibor qilgan» kabi uzoq o'zgartirish imlo xatosi emas:
         # imlo tuzatishi harf jihatidan yaqin bo'ladi.
@@ -1557,6 +1709,7 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
                 and not (latin_text and _CYRILLIC_RE.search(quote)
                          and not _CYRILLIC_RE.search(fix))
                 and _weak_correction(quote, fix)):
+            dropped.add(_flat_text(quote))
             continue
         # Rasmiy qoida: bir xil xato bir necha o'rinda takrorlansa — bitta xato.
         quote_key = _flat_text(quote)
@@ -1571,6 +1724,17 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             "rule": str(item.get("rule") or "").strip()[:180],
         })
         counted[kind] = counted.get(kind, 0) + 1
+
+    # Izohlarda ro'yxatdan chiqarilgan «xato» ga havola qolmasin: hisobot
+    # «1 xato» deb turganda izohda «tahsil → ta'lim» kabi parchalar turishi
+    # o'quvchi uchun o'z-o'ziga zid.
+    dropped.discard("")
+    for key in ("imlo", "tinish", "qoshimchalar", "soz"):
+        if notes.get(key) and dropped:
+            cleaned = _strip_dropped_pairs(notes[key], dropped)
+            if not re.search(r"[\w]{2,}", cleaned):
+                cleaned = ""
+            notes[key] = cleaned
 
     words = word_count(text)
     raw_sections = data.get("sections") if isinstance(data.get("sections"), dict) else {}
@@ -1683,10 +1847,24 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     if not any(flag in RULE_FLAGS for flag in flags):
         total = round(sum(scores.values()) * 2) / 2
 
+    # Bandga to'liq ball qo'yilgan bo'lsa, izohda «xatolar ko'p» degan gap
+    # qolmasin: aks holda hisobot o'z-o'ziga zid ko'rinadi (2/2, lekin «ko'plab
+    # imlo xatolari»). Faqat son/«ko'p» da'vosi bo'lgan izohlar tozalanadi.
+    for key in ("imlo", "tinish", "qoshimchalar", "soz"):
+        note = notes.get(key) or ""
+        if float(scores.get(key) or 0) >= MAX_PER_BAND and note and _ERROR_COUNT_CLAIM_RE.search(note):
+            notes[key] = ""
+
     # Kuchli tomon va maslahat har qanday modelda ham bo'sh qolmasin: model
     # yozmasa, bandlarning o'zidan xolis xulosa tuziladi.
     strengths = _clean_list(data.get("strengths"), 3) or _derived_strengths(scores, lang)
     advice = _clean_list(data.get("advice"), 3) or _derived_advice(scores, lang)
+    # Taqriz modeldan keladi va bandlar jadvaliga zid bo'lishi mumkin
+    # («tuzilma 2/2», lekin «tuzilishi buzilgan»). Hisobot o'z-o'ziga zid
+    # ko'rinmasligi uchun taqriz jadval bilan moslashtiriladi.
+    review = _consistent_review(
+        data.get("review") or data.get("summary") or "",
+        scores, sections, errors, total, lang, advice)
 
     return {
         "scores": scores,
@@ -1706,7 +1884,7 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         "errors": errors,
         "strengths": strengths,
         "advice": advice,
-        "review": re.sub(r"\s+", " ", str(data.get("review") or data.get("summary") or "")).strip()[:700],
+        "review": review[:700],
         "topic": str(topic or "").strip()[:300],
         "language": str(data.get("language") or lang)[:16],
     }
