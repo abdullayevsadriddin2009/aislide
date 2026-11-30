@@ -6,10 +6,10 @@ from services import SERVICES, service_name
 # Eski dizaynlarga tegishli importlar olib tashlandi
 from designs import SUBJECT_KEYS, subject_name, LANGUAGES, DESIGNS, DESIGN_KEYS, design_name
 
-# Telegram Bot API ranglari (style): ko'k, yashil, oq (standart) va qizil.
+# Telegram Bot API ranglari (style): ko'k, yashil va qizil.
 # Har bir klaviaturada tugmalar shu tartibda ketma-ket bo'yaladi:
-# ko'k → yashil → oq → qizil → yana ko'k ...
-STYLES = ("primary", "success", None, "danger")
+# ko'k → yashil → qizil → yana ko'k ... Standart (oq) rang ishlatilmaydi.
+STYLES = ("primary", "success", "danger")
 
 
 def _tint(i):
