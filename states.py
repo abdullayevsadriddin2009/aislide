@@ -39,6 +39,7 @@ class Admin(StatesGroup):
     broadcast = State()
     user_lookup = State()
     balance_adjust = State()
+    user_limit = State()
     set_price = State()
     set_ref_bonus = State()
     payment_info = State()

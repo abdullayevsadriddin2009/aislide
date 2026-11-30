@@ -943,6 +943,20 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
     author = data.get("ref_author") or data.get("author", "")
     price = data.get("slide_price", await db.get_price(service)) if service == "slide" else await db.get_price(service)
     free_mode = (await db.get_setting("free_mode", "1")) == "1" or price == 0
+
+    # Admin qo'ygan yaratish limiti: tugagan bo'lsa hech narsa yaratilmaydi va
+    # balans ham yechilmaydi. Blok holati middleware'da to'xtatiladi, lekin bu
+    # yerda ham tekshiriladi (eski holat yoki Mini App yo'li uchun).
+    access = await db.user_access(user_id)
+    if access["blocked"]:
+        await msg.answer(t("blocked_user", lang), reply_markup=main_kb(lang))
+        await state.clear(); await call.answer(); return
+    allowed, access = await db.use_generation(user_id)
+    if not allowed:
+        await msg.answer(
+            t("gen_limit_reached", lang, used=access["used"], limit=access["limit"]),
+            reply_markup=main_kb(lang))
+        await state.clear(); await call.answer(); return
     
     u = await db.get_user(user_id)
     if not free_mode and u:

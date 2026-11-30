@@ -67,6 +67,50 @@ def _setting(key, default=""):
         return default
 
 
+def _user_access(tg_id):
+    """Admin panelidagi blok va limit holati (``remaining = -1`` — cheksiz)."""
+    try:
+        with _db() as con:
+            row = con.execute(
+                "SELECT COALESCE(blocked,0) b, COALESCE(gen_limit,-1) l,"
+                " COALESCE(gen_used,0) u FROM users WHERE telegram_id=?", (int(tg_id),)
+            ).fetchone()
+    except Exception:
+        # Ustunlar hali qo'shilmagan eski baza: cheklov yo'q.
+        return {"blocked": 0, "limit": -1, "used": 0, "remaining": -1}
+    if not row:
+        return {"blocked": 0, "limit": -1, "used": 0, "remaining": -1}
+    limit = int(row["l"] if row["l"] is not None else -1)
+    used = int(row["u"] or 0)
+    return {"blocked": int(row["b"] or 0), "limit": limit, "used": used,
+            "remaining": -1 if limit < 0 else max(0, limit - used)}
+
+
+def _use_generation(tg_id):
+    """Mini App'da bitta yaratishni limitdan hisoblaydi."""
+    try:
+        with _db() as con:
+            cur = con.execute(
+                "UPDATE users SET gen_used=COALESCE(gen_used,0)+1"
+                " WHERE telegram_id=? AND (COALESCE(gen_limit,-1)<0"
+                " OR COALESCE(gen_used,0)<gen_limit)", (int(tg_id),))
+            con.commit()
+            return cur.rowcount > 0
+    except Exception:
+        return True
+
+
+def _release_generation(tg_id):
+    """Ish boshlanmay qolsa, limitdan olingan birlikni qaytaradi."""
+    try:
+        with _db() as con:
+            con.execute("UPDATE users SET gen_used=MAX(0, COALESCE(gen_used,0)-1)"
+                        " WHERE telegram_id=?", (int(tg_id),))
+            con.commit()
+    except Exception:
+        pass
+
+
 def _price(service):
     default = int(SERVICES.get(service, {}).get("price", 0) or 0)
     try:
@@ -829,6 +873,14 @@ def api_generate():
     if not uid:
         return _unauthorized()
     data = request.get_json(silent=True) or {}
+    access = _user_access(uid)
+    if access["blocked"]:
+        return jsonify({"ok": False, "error": "blocked",
+                        "message": "Hisobingiz bloklangan. Admin bilan bog‘laning."}), 403
+    if access["remaining"] == 0:
+        return jsonify({"ok": False, "error": "limit",
+                        "message": f"Yaratish limiti tugadi ({access['used']}/{access['limit']}). "
+                                   "Admin bilan bog‘laning."}), 429
     service = str(data.get("service") or "").strip()
     if service not in SERVICES:
         return jsonify({"ok": False, "error": "service", "message": "Xizmat tanlanmadi."}), 400
@@ -875,9 +927,15 @@ def api_generate():
         "design_key": str(data.get("design_key") or "").strip()[:40],
         "extra": extra,
     }
+    if not _use_generation(uid):
+        fresh = _user_access(uid)
+        return jsonify({"ok": False, "error": "limit",
+                        "message": f"Yaratish limiti tugadi ({fresh['used']}/{fresh['limit']}). "
+                                   "Admin bilan bog‘laning."}), 429
     job_id = _start_job(uid, payload)
     if not job_id:
-        return jsonify({"ok": False, "error": "limit",
+        _release_generation(uid)
+        return jsonify({"ok": False, "error": "busy",
                         "message": "Bir vaqtda ko‘pi bilan 3 ta ish yaratish mumkin."}), 429
     return jsonify({"ok": True, "job": job_id})
 

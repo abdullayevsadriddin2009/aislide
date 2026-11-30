@@ -8,7 +8,8 @@ import config
 import database as db
 from texts import t, btn_all  # btn_all qo'shildi (barcha tillardagi tugma matnlari uchun)
 from states import Admin
-from keyboards import admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb, channel_sub_kb
+from keyboards import (admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb,
+                       channel_sub_kb, admin_user_kb)
 from services import SERVICES, service_name
 
 router = Router()
@@ -192,11 +193,129 @@ async def adm_user_info(message: Message, state: FSMContext):
         await message.answer(t("adm_user_not_found", lang)); await state.clear(); return
     refs, earned = await db.referral_stats(uid)
     orders = await db.order_count(uid)
+    access = await db.user_access(uid)
     await state.update_data(uid=uid)
     await state.set_state(Admin.balance_adjust)
     await message.answer(
-        t("adm_user_info", lang, uid=uid, balance=u['balance'], bonus=u['bonus_balance'],
-          refs=refs, orders=orders))
+        _user_card(uid, u, refs, orders, access, lang),
+        reply_markup=admin_user_kb(uid, blocked=bool(access["blocked"]), lang=lang))
+
+
+def _user_card(uid, user_row, refs, orders, access, lang):
+    """Foydalanuvchi kartochkasi: balans, blok holati va yaratish limiti."""
+    limit = access.get("limit", -1)
+    limit_text = t("adm_unlimited", lang) if limit < 0 else str(limit)
+    status = t("adm_status_blocked", lang) if access.get("blocked") else t("adm_status_active", lang)
+    return t("adm_user_info", lang, uid=uid, balance=user_row["balance"],
+             bonus=user_row["bonus_balance"], refs=refs, orders=orders,
+             status_line=t("adm_status_line", lang, status=status),
+             limit_line=t("adm_limit_line", lang, limit=limit_text,
+                          used=access.get("used", 0)))
+
+
+async def _refresh_user_card(event, uid, lang, answer=None):
+    """Kartochkani yangi holat bilan qayta ko'rsatadi."""
+    u = await db.get_user(uid)
+    if not u:
+        return
+    refs, _earned = await db.referral_stats(uid)
+    orders = await db.order_count(uid)
+    access = await db.user_access(uid)
+    markup = admin_user_kb(uid, blocked=bool(access["blocked"]), lang=lang)
+    text = _user_card(uid, u, refs, orders, access, lang)
+    message = getattr(event, "message", None) or event
+    try:
+        await message.answer(text, reply_markup=markup)
+    except Exception:
+        pass
+
+
+@router.callback_query(F.data.startswith("admblk:"))
+async def adm_user_block_cb(call: CallbackQuery, state: FSMContext):
+    """Foydalanuvchini bloklash yoki blokdan chiqarish."""
+    if not is_admin(call.from_user.id):
+        await call.answer(t("not_admin", await _lang_safe(call.from_user.id)))
+        return
+    lang = await _admin_lang()
+    try:
+        _, uid, flag = call.data.split(":")
+        uid = int(uid)
+    except Exception:
+        await call.answer(t("adm_lookup_failed", lang))
+        return
+    action = "blocked" if str(flag) == "1" else "unblocked"
+    access = await db.set_blocked(uid, blocked=str(flag) == "1")
+    await _refresh_user_card(call, uid, lang)
+    key = "adm_user_blocked_ok" if access["blocked"] else "adm_user_unblocked_ok"
+    await call.answer(t(key, lang))
+    try:
+        user_lang = await _lang_safe(uid)
+        await call.bot.send_message(uid, t("blocked_user", user_lang) if access["blocked"]
+                                    else t("blocked_user_lifted", user_lang))
+    except Exception:
+        pass
+    print(f"[admin] user {uid} {action}", flush=True)
+
+
+@router.callback_query(F.data.startswith("admlimclr:"))
+async def adm_user_limit_clear_cb(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer(t("not_admin", await _lang_safe(call.from_user.id)))
+        return
+    lang = await _admin_lang()
+    try:
+        uid = int(call.data.split(":")[1])
+    except Exception:
+        await call.answer(t("adm_lookup_failed", lang))
+        return
+    await db.set_gen_limit(uid, -1)
+    await _refresh_user_card(call, uid, lang)
+    await call.answer(t("adm_limit_cleared", lang))
+
+
+@router.callback_query(F.data.startswith("admlim:"))
+async def adm_user_limit_cb(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer(t("not_admin", await _lang_safe(call.from_user.id)))
+        return
+    lang = await _admin_lang()
+    try:
+        uid = int(call.data.split(":")[1])
+    except Exception:
+        await call.answer(t("adm_lookup_failed", lang))
+        return
+    await state.update_data(uid=uid)
+    await state.set_state(Admin.user_limit)
+    await call.message.answer(t("adm_enter_limit", lang))
+    await call.answer()
+
+
+@router.message(Admin.user_limit)
+async def adm_user_limit_save(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    lang = await _admin_lang()
+    raw = str(message.text or "").strip().casefold().replace("♾", "0")
+    raw = raw.replace("cheksiz", "0").replace("безлимит", "0").replace("unlimited", "0")
+    try:
+        value = int(raw)
+    except Exception:
+        await message.answer(t("adm_limit_invalid", lang))
+        return
+    data = await state.get_data()
+    uid = data.get("uid")
+    if not uid:
+        await message.answer(t("adm_lookup_failed", lang))
+        await state.clear()
+        return
+    access = await db.set_gen_limit(uid, value)
+    await state.set_state(Admin.balance_adjust)
+    limit = access.get("limit", -1)
+    if limit < 0:
+        await message.answer(t("adm_limit_cleared", lang))
+    else:
+        await message.answer(t("adm_limit_saved", lang, limit=limit, used=access.get("used", 0)))
+    await _refresh_user_card(message, uid, lang)
 
 @router.message(Admin.balance_adjust)
 async def adm_balance_adjust(message: Message, state: FSMContext):

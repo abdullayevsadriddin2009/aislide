@@ -72,6 +72,25 @@ def admin_kb(lang="uz"):
     ]
     return ReplyKeyboardMarkup(keyboard=_paint(rows), resize_keyboard=True)
 
+# ===== Admin: bitta foydalanuvchi (blok + limit) =====
+def admin_user_kb(uid, blocked=False, lang="uz"):
+    """Foydalanuvchi kartochkasi ostidagi tugmalar.
+
+    Bloklash — botdan foydalanishni to'liq to'xtatadi; limit — nechta ish
+    yaratish mumkinligini belgilaydi (0/♾ — cheksiz).
+    """
+    uid = int(uid)
+    block_label = t("adm_btn_unblock", lang) if blocked else t("adm_btn_block", lang)
+    rows = [
+        [InlineKeyboardButton(text=block_label,
+                              callback_data=f"admblk:{uid}:{0 if blocked else 1}")],
+        [InlineKeyboardButton(text=t("adm_btn_limit", lang), callback_data=f"admlim:{uid}"),
+         InlineKeyboardButton(text=t("adm_btn_limit_clear", lang),
+                              callback_data=f"admlimclr:{uid}")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
+
+
 # ===== To'lov turi tanlash =====
 def payment_type_kb(lang="uz"):
     rows = [

@@ -4,7 +4,7 @@ Ishga tushirish: python run.py
 import db_firebase
 import asyncio
 import logging
-from aiogram import Bot, Dispatcher
+from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -16,6 +16,38 @@ from admin_web import start_web_thread
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("bot")
+
+
+class AccessMiddleware(BaseMiddleware):
+    """Admin bloklagan foydalanuvchini hech qanday handler'ga o'tkazmaydi.
+
+    Bloklash admin panelda bitta tugma bilan qo'yiladi; foydalanuvchi qaysi
+    tugmani yoki buyruqni bosmasin, faqat blok haqidagi xabarni oladi.
+    """
+
+    async def __call__(self, handler, event, data):
+        user = data.get("event_from_user")
+        if user and user.id != config.ADMIN_ID:
+            try:
+                row = await db.get_user(user.id)
+            except Exception:
+                row = None
+            blocked = False
+            if row is not None:
+                try:
+                    blocked = bool(row["blocked"])
+                except (IndexError, KeyError):
+                    blocked = False
+            if blocked:
+                from texts import t
+                lang = row["lang"] if row and row["lang"] in (
+                    "uz", "ru", "en", "tr", "de", "fr") else "uz"
+                try:
+                    await event.answer(t("blocked_user", lang))
+                except Exception:
+                    pass
+                return None
+        return await handler(event, data)
 
 
 async def _resolve_webapp_url(bot):
@@ -70,6 +102,9 @@ async def main():
     bot = Bot(token=config.BOT_TOKEN, session=session,
               default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher(storage=MemoryStorage())
+    access = AccessMiddleware()
+    dp.message.middleware(access)
+    dp.callback_query.middleware(access)
 
     @dp.errors()
     async def on_handler_error(event):

@@ -31,6 +31,9 @@ async def _init():
         default_pages INTEGER DEFAULT 10,
         premium INTEGER DEFAULT 0,
         bonus_awarded INTEGER DEFAULT 0,
+        blocked INTEGER DEFAULT 0,
+        gen_limit INTEGER DEFAULT -1,
+        gen_used INTEGER DEFAULT 0,
         created_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS referrals (
@@ -66,7 +69,8 @@ async def _init():
     # Migratsiya — eski bazaga yangi ustunlarni qo'shish
     for col, typ in [("bonus_awarded", "INTEGER DEFAULT 0"), ("default_pages", "INTEGER DEFAULT 10"),
                      ("premium", "INTEGER DEFAULT 0"), ("bonus_balance", "INTEGER DEFAULT 0"),
-                     ("lang_set", "INTEGER DEFAULT 0")]:
+                     ("lang_set", "INTEGER DEFAULT 0"), ("blocked", "INTEGER DEFAULT 0"),
+                     ("gen_limit", "INTEGER DEFAULT -1"), ("gen_used", "INTEGER DEFAULT 0")]:
         try:
             await db.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
             await db.commit()
@@ -220,6 +224,112 @@ async def update_user(telegram_id, **fields):
         await db.execute(f"UPDATE users SET {k}=? WHERE telegram_id=?", (v, telegram_id))
     await db.commit()
     await _mirror_user(telegram_id)
+
+# ---------- Blok va yaratish limiti (admin panel) ----------
+# `gen_limit = -1` — cheksiz. `gen_used` har yaratishda oshadi.
+_GEN_READY = set()
+
+
+async def _ensure_gen_columns(db):
+    """Eski bazaga blok/limit ustunlarini qo'shadi (bir marta)."""
+    path = str(DB_PATH)
+    if path in _GEN_READY:
+        return
+    for col, typ in (("blocked", "INTEGER DEFAULT 0"),
+                     ("gen_limit", "INTEGER DEFAULT -1"),
+                     ("gen_used", "INTEGER DEFAULT 0")):
+        try:
+            await db.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
+            await db.commit()
+        except Exception:
+            pass
+    _GEN_READY.add(path)
+
+
+async def user_access(telegram_id):
+    """Foydalanuvchining blok va limit holati.
+
+    ``remaining = -1`` — cheksiz. Bloklangan foydalanuvchi botdan foydalana
+    olmaydi; limit tugagan bo'lsa yangi ish yaratilmaydi.
+    """
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    state = {"blocked": 0, "limit": -1, "used": 0, "remaining": -1}
+    try:
+        cur = await db.execute(
+            "SELECT COALESCE(blocked,0) b, COALESCE(gen_limit,-1) l, COALESCE(gen_used,0) u"
+            " FROM users WHERE telegram_id=?", (int(telegram_id),))
+        row = await cur.fetchone()
+    except Exception:
+        row = None
+    if row:
+        limit = int(row["l"] if row["l"] is not None else -1)
+        used = int(row["u"] or 0)
+        state.update({"blocked": int(row["b"] or 0),
+                      "limit": limit,
+                      "used": used,
+                      "remaining": (-1 if limit < 0 else max(0, limit - used))})
+    return state
+
+
+async def is_blocked(telegram_id):
+    return bool((await user_access(telegram_id))["blocked"])
+
+
+async def set_blocked(telegram_id, blocked=1):
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    await db.execute("UPDATE users SET blocked=? WHERE telegram_id=?",
+                     (1 if blocked else 0, int(telegram_id)))
+    await db.commit()
+    return await user_access(telegram_id)
+
+
+async def set_gen_limit(telegram_id, limit):
+    """Yaratish limitini qo'yadi. 0 yoki manfiy son — cheksiz."""
+    try:
+        value = int(limit)
+    except (TypeError, ValueError):
+        value = -1
+    if value <= 0:
+        value = -1
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    await db.execute("UPDATE users SET gen_limit=? WHERE telegram_id=?",
+                     (value, int(telegram_id)))
+    await db.commit()
+    return await user_access(telegram_id)
+
+
+async def reset_generation_usage(telegram_id):
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    await db.execute("UPDATE users SET gen_used=0 WHERE telegram_id=?", (int(telegram_id),))
+    await db.commit()
+    return await user_access(telegram_id)
+
+
+async def use_generation(telegram_id):
+    """Bitta yaratishni hisobga oladi: (ruxsatmi, holat).
+
+    Tekshirish va oshirish bitta SQL bayonotda bo'ladi, shunda ikki parallel
+    so'rov limitdan oshib ketmaydi.
+    """
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    try:
+        cur = await db.execute(
+            "UPDATE users SET gen_used=COALESCE(gen_used,0)+1"
+            " WHERE telegram_id=? AND (COALESCE(gen_limit,-1)<0"
+            " OR COALESCE(gen_used,0)<gen_limit)",
+            (int(telegram_id),))
+        await db.commit()
+        allowed = cur.rowcount > 0
+    except Exception:
+        # Ustunlar hali qo'shilmagan bo'lsa, ishni to'xtatmaymiz.
+        allowed = True
+    return allowed, await user_access(telegram_id)
+
 
 async def add_balance(telegram_id, amount):
     db = await get_db()
