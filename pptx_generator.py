@@ -592,8 +592,10 @@ def _agenda_modern(slide, th, lang, topic, subject, entries, total):
     _shape(slide, 5.15, 1.1, 0.16, 5.6, th["accent"])
     _text(slide, 5.6, 1.35, 6.7, 0.3, labels["overview_list_heading"], size=11, color=th["primary"], bold=True, margin=0)
     agenda = _agenda_entries(entries)
+    step = 0.75 if len(agenda) <= 6 else 0.66
     for i, (title, _) in enumerate(agenda):
-        y = 1.95 + i * 0.75
+        y = 1.95 if len(agenda) <= 6 else 1.85
+        y += i * step
         _text(slide, 5.6, y, 0.5, 0.34, f"{i + 1}", size=17, color=th["accent"], bold=True, margin=0)
         _text(slide, 6.2, y, 6.0, 0.34, title, size=13, color=th["text"], margin=0)
         _shape(slide, 5.6, y + 0.45, 6.6, 0.012, th["line"])
@@ -606,7 +608,7 @@ def _agenda_neon(slide, th, lang, topic, subject, entries, total):
     _text(slide, 0.85, 0.72, 11.7, 0.3, labels["overview_tag"], size=10, color=th["accent"], bold=True, margin=0)
     _text(slide, 0.82, 1.05, 11.7, 0.8, labels["overview_title"], size=30, color=(255, 255, 255),
           bold=True, font="Aptos Display", margin=0)
-    agenda = _agenda_entries(entries)[:6]
+    agenda = _agenda_entries(entries)
     n = max(1, len(agenda))
     gap = 0.35
     w = (11.75 - gap * (n - 1)) / n
@@ -627,9 +629,11 @@ def _agenda_amber(slide, th, lang, topic, subject, entries, total):
           bold=True, font="Aptos Display", margin=0)
     _text(slide, 10.2, 0.8, 2.4, 0.3, f"{subject.upper()}", size=9, color=th["accent"], bold=True,
           align=PP_ALIGN.RIGHT, margin=0)
-    agenda = _agenda_entries(entries)[:6]
+    agenda = _agenda_entries(entries)
+    step = 0.82 if len(agenda) <= 6 else 0.74
     for i, (title, _) in enumerate(agenda):
-        y = 1.75 + i * 0.82
+        y = 1.75 if len(agenda) <= 6 else 1.68
+        y += i * step
         _shape(slide, 0.9, y, 0.62, 0.62, th["accent"], kind=MSO_SHAPE.HEXAGON)
         _text(slide, 0.9, y + 0.16, 0.62, 0.3, f"{i + 1}", size=13, color=th["cover"], bold=True,
               align=PP_ALIGN.CENTER, margin=0)
@@ -647,9 +651,11 @@ def _agenda_pop(slide, th, lang, topic, subject, entries, total):
     _text(slide, 0.9, 0.8, 5.7, 1.4, labels["overview_title"], size=32, color=(26, 26, 26),
           bold=True, font="Aptos Display", margin=0)
     _shape(slide, 0.92, 2.25, 1.5, 0.14, th["accent"])
-    agenda = _agenda_entries(entries)[:6]
+    agenda = _agenda_entries(entries)
+    step = 0.66 if len(agenda) <= 6 else 0.58
     for i, (title, _) in enumerate(agenda):
-        y = 2.62 + i * 0.66
+        y = 2.62 if len(agenda) <= 6 else 2.50
+        y += i * step
         _shape(slide, 0.9, y, 0.34, 0.34, [(230, 51, 35), (247, 183, 51), (26, 26, 26), (255, 178, 196), (230, 51, 35), (247, 183, 51)][i % 6])
         _text(slide, 1.45, y - 0.02, 8.9, 0.4, title, size=14, color=(26, 26, 26), bold=i % 2 == 0, margin=0)
 
@@ -665,9 +671,10 @@ def _agenda_nature(slide, th, lang, topic, subject, entries, total):
     _shape(slide, 0.75, 3.35, 1.1, 0.05, th["accent"])
     _text(slide, 0.75, 3.62, 3.2, 0.3, f"{len(entries) + 3:02d} {labels['slide']}", size=9,
           color=(210, 228, 214), margin=0)
-    agenda = _agenda_entries(entries)[:6]
+    agenda = _agenda_entries(entries)
+    step = 0.86 if len(agenda) <= 6 else 0.77
     for i, (title, _) in enumerate(agenda):
-        y = 1.15 + i * 0.86
+        y = 1.15 + i * step
         _text(slide, 4.95, y, 0.55, 0.36, f"{i + 1:02d}", size=15, color=th["accent"], bold=True, margin=0)
         _text(slide, 5.6, y, 7.0, 0.36, title, size=14, color=th["text"], margin=0)
         if i < len(agenda) - 1:
@@ -682,19 +689,23 @@ def _agenda_elegant(slide, th, lang, topic, subject, entries, total):
     _text(slide, 0.82, 1.5, 7.4, 1.1, labels["overview_title"], size=30, color=th["primary"],
           bold=True, font="Georgia", margin=0)
     _shape(slide, 0.85, 2.72, 11.1, 0.02, th["line"])
-    agenda = _agenda_entries(entries)[:6]
+    agenda = _agenda_entries(entries)
+    step = 0.64 if len(agenda) <= 6 else 0.55
     for i, (title, _) in enumerate(agenda):
-        y = 3.05 + i * 0.64
+        y = (3.05 if len(agenda) <= 6 else 2.95) + i * step
         _text(slide, 0.85, y, 0.6, 0.3, f"{i + 1:02d}", size=11, color=th["accent"], bold=True, margin=0)
         _text(slide, 1.6, y - 0.04, 8.4, 0.36, title, size=14, color=th["text"], margin=0)
         _shape(slide, 1.6, y + 0.33, 10.35, 0.012, th["line"])
 
 
 def _agenda_entries(entries):
-    valid = [e for e in entries if isinstance(e, dict) and str(e.get("title", "")).strip()]
-    if len(valid) > 6:
-        idxs = [round(i * (len(valid) - 1) / 5) for i in range(6)]
-        valid = [valid[i] for i in idxs]
+    """Agenda == the deck's real body sections.
+
+    Every content slide is listed, up to eight: dropping one during resampling
+    left the agenda showing six points while the body ran to "BO'LIM 07", so the
+    numbers on the slides and in the plan no longer matched.
+    """
+    valid = [e for e in entries if isinstance(e, dict) and str(e.get("title", "")).strip()][:8]
     rows = []
     for item in valid:
         title = str(item.get("title", "")).strip()
@@ -1315,12 +1326,25 @@ def _closing_slide(prs, theme, lang, topic, subject, entries, total, credits=Non
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     recap = []
     if entries and isinstance(entries[-1], dict):
-        recap = _safe_text_list(entries[-1].get("content"))[:4]
-    recap = [value if len(value) <= 110 else value[:107].rstrip() + "…" for value in recap] or [UI[lang]["empty_body"]]
+        recap = _safe_text_list(entries[-1].get("content"))[:3]
+    # Give the word a complete form: the layouts cut each line at 90-110
+    # characters themselves, which used to end a sentence as "...maxsus kadrlar
+    # tayy". Trim here, at a word boundary, and add the ellipsis once.
+    recap = [_trim_recap(value, 88) for value in recap if str(value).strip()]
+    recap = recap or [UI[lang]["empty_body"]]
     builder = CLOSING_LAYOUTS.get(theme.get("decorate"), _c_modern)
     builder(slide, theme, lang, str(topic), str(subject), recap, total)
     _credit_line(slide, lang, credits)
     return slide
+
+
+def _trim_recap(value, limit=88):
+    """So'zni yarim yo'lda kesmaydi: chegarada qirqib, «…» qo'shadi."""
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,.;:—-")
+    return (cut or text[:limit].rstrip()) + "…"
 
 
 def _image_credits(images):
