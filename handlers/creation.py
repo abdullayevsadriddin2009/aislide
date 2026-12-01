@@ -1,7 +1,6 @@
 import asyncio
-import math  # NAMEERROR XATOSI TUZATILDI
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.fsm.context import FSMContext
 import config
 import database as db
@@ -21,6 +20,26 @@ from docx_generator import generate_docx
 from alphabet import slides_to_new_alphabet, to_new_alphabet
 
 router = Router()
+
+
+def _menu_target(text):
+    """Asosiy menyu tugmasi matni bo'lsa — qaysi bo'lim ekanini qaytaradi."""
+    try:
+        from handlers.user import _menu_action_for
+        return _menu_action_for(str(text or "").strip())
+    except Exception:
+        return None
+
+
+@router.message(F.text.func(lambda text: bool(_menu_target(text))))
+async def menu_shortcut(message: Message, state: FSMContext):
+    """Yaratish oqimining istalgan qadamida asosiy menyu tugmasi ishlaydi.
+
+    Ilgari «🚀 Yaratishni boshlash» yoki «💰 Balans» tugmasi mavzu o'rniga
+    yozilib qolardi: handler matnni mavzu deb qabul qilardi.
+    """
+    from handlers.user import handle_menu_action
+    await handle_menu_action(message, state)
 
 
 def _persist_file(order_id, content, filename):
@@ -854,6 +873,11 @@ async def _show_confirm(event, state):
     service = data.get("service")
     topic = data.get("topic", "")
     options = data.get("options", {})
+    if service not in SERVICES:
+        # Eskirgan tugma (bot qayta ishga tushgan): bo'sh buyurtma ko'rsatilmaydi.
+        await msg.answer(t("stale_button", lang), reply_markup=main_kb(lang))
+        await state.clear()
+        return
     
     # O'zbek tilida hujjat oxirida alifbo so'raladi: yangi alifbo tanlansa
     # matn butunlay ö/ğ/ş/ç bilan yoziladi, eski tanlansa hozirgi ko'rinish.
@@ -952,6 +976,10 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
     topic = data.get("topic", "")
     options = data.get("options", {})
     author = data.get("ref_author") or data.get("author", "")
+    if service not in SERVICES:
+        # Eskirgan tugma yoki yarim qolgan holat: limit hisoblanmasdan to'xtaydi.
+        await msg.answer(t("stale_button", lang), reply_markup=main_kb(lang))
+        await state.clear(); await call.answer(); return
     # Bitta joyda hal qilinadi: kunlik bepul limit → narx bo'yicha to'lov →
     # admin qo'ygan umumiy limit. Limit tugasa hech narsa yaratilmaydi va
     # balans yechilmaydi.

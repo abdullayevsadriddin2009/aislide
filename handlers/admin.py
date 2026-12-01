@@ -1,8 +1,9 @@
 import html
+import inspect
 
 from aiogram import Router, F, types
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 import config
 import database as db
@@ -10,7 +11,7 @@ from texts import t, btn_all  # btn_all qo'shildi (barcha tillardagi tugma matnl
 from states import Admin
 from keyboards import (admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb,
                        channel_sub_kb, admin_user_kb)
-from services import SERVICES, PRICED_SERVICES, service_name
+from services import PRICED_SERVICES, service_name
 
 router = Router()
 
@@ -74,6 +75,45 @@ async def cmd_testapi(message: Message):
         await note.edit_text(text)
     except Exception:
         await message.answer(text)
+
+def _admin_menu_target(text):
+    """Admin menyu tugmasi matni bo'lsa — chaqiriladigan handler nomi."""
+    text = str(text or "").strip()
+    if not text:
+        return None
+    if text.startswith("📢"):
+        if any(word in text for word in ("Majburiy", "Обязательная", "Subscription")):
+            return "adm_channel"
+        return "adm_broadcast"
+    for marker, name in (("📊", "adm_stats"), ("✅", "adm_checks"),
+                         ("👤", "adm_users"), ("💲", "adm_prices"),
+                         ("🎁", "adm_ref"), ("💳", "adm_payment"),
+                         ("🎚", "adm_daily_limit")):
+        if text.startswith(marker):
+            return name
+    if "⬅️" in text or text in btn_all("btn_back"):
+        return "adm_back"
+    return None
+
+
+@router.message(F.from_user.id == config.ADMIN_ID, F.text.func(_admin_menu_target))
+async def adm_menu_dispatch(message: Message, state: FSMContext):
+    """Admin menyu tugmalari istalgan kiritish holatida ham ishlaydi.
+
+    Ilgari foydalanuvchi kartochkasida summa kutilayotgan payt «💲 Narxlar»
+    bosilsa, matn summa deb o'qilib, holat tozalanardi.
+    """
+    name = _admin_menu_target(message.text)
+    handler = globals().get(name) if name else None
+    if handler is None:
+        return
+    await state.clear()
+    params = inspect.signature(handler).parameters
+    if len(params) > 1:
+        await handler(message, state)
+    else:
+        await handler(message)
+
 
 # ===== Kunlik bepul limit =====
 # Bu handler boshqa matn handlerlaridan OLDIN ro'yxatga olinadi: aks holda

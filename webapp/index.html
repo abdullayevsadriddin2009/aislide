@@ -177,6 +177,8 @@ const T = {
     ready:"Fayl tayyor!", download:"Yuklab olish", send:"Telegramga yuborish",
     sent:"Yuborildi!", again:"Yana yaratish", error:"Xatolik",
     confirmTitle:"Buyurtmani tasdiqlang", confirmYes:"Tasdiqlash", cancelBtn:"Bekor qilish", serviceLabel:"Xizmat", priceLabel:"Narx", freeLabel:"Bepul",
+    dailyFree:"🎁 Bepul: {remaining}/{limit} qoldi", dailyUsed:"💳 Bepul limit tugadi — {price} so‘m balansdan yechiladi",
+    dailyNone:"⏳ Bepul limit tugadi — 24 soatdan keyin yangilanadi", topup:"💰 Hisobni to‘ldirish",
     chat:"AI Chat", chatPh:"Savolingizni yozing…", chatEmpty:"Savol bering — javob beraman va suhbatni davom ettiraman.", chatThinking:"O‘ylayapman…",
     date:"Sana",
     fileGone:"Bu buyurtma uchun fayl saqlanmagan — hujjatni qaytadan yaratishingiz mumkin.",
@@ -209,6 +211,8 @@ const T = {
     ready:"Файл готов!", download:"Скачать", send:"Отправить в Telegram",
     sent:"Отправлено!", again:"Создать ещё", error:"Ошибка",
     confirmTitle:"Подтвердите заказ", confirmYes:"Подтвердить", cancelBtn:"Отмена", serviceLabel:"Услуга", priceLabel:"Цена", freeLabel:"Бесплатно",
+    dailyFree:"🎁 Бесплатно: осталось {remaining}/{limit}", dailyUsed:"💳 Бесплатный лимит исчерпан — {price} сум с баланса",
+    dailyNone:"⏳ Лимит исчерпан — обновится через 24 ч.", topup:"💰 Пополнить счёт",
     chat:"AI Chat", chatPh:"Напишите вопрос…", chatEmpty:"Задайте вопрос — отвечу и продолжу диалог.", chatThinking:"Думаю…",
     date:"Дата",
     fileGone:"Файл для этого заказа не сохранён — документ можно создать заново.",
@@ -241,6 +245,8 @@ const T = {
     ready:"Your file is ready!", download:"Download", send:"Send to Telegram",
     sent:"Sent!", again:"Create another", error:"Error",
     confirmTitle:"Confirm your order", confirmYes:"Confirm", cancelBtn:"Cancel", serviceLabel:"Service", priceLabel:"Price", freeLabel:"Free",
+    dailyFree:"🎁 Free: {remaining}/{limit} left", dailyUsed:"💳 Free limit used up — {price} so‘m from balance",
+    dailyNone:"⏳ Free limit used up — renews in 24 h.", topup:"💰 Top up balance",
     chat:"AI Chat", chatPh:"Write your question…", chatEmpty:"Ask a question — I will answer and keep the conversation going.", chatThinking:"Thinking…",
     date:"Date",
     fileGone:"No file was saved for this order — you can create the document again.",
@@ -273,6 +279,8 @@ const T = {
     ready:"Dosya hazır!", download:"İndir", send:"Telegram’a gönder",
     sent:"Gönderildi!", again:"Yeniden oluştur", error:"Hata",
     confirmTitle:"Siparişi onaylayın", confirmYes:"Onayla", cancelBtn:"İptal", serviceLabel:"Hizmet", priceLabel:"Fiyat", freeLabel:"Ücretsiz",
+    dailyFree:"🎁 Ücretsiz: {remaining}/{limit} kaldı", dailyUsed:"💳 Ücretsiz limit doldu — bakiyeden {price} som",
+    dailyNone:"⏳ Ücretsiz limit doldu — 24 saat sonra yenilenir.", topup:"💰 Bakiye yükle",
     chat:"AI Chat", chatPh:"Sorunuzu yozın…", chatEmpty:"Bir soru sorun — cevaplayıp sohbete devam ederim.", chatThinking:"Düşünüyorum…",
     date:"Tarih",
     fileGone:"Bu sipariş için dosya kaydedilmemiş — belgeyi yeniden oluşturabilirsiniz.",
@@ -296,6 +304,8 @@ const T = {
     ready:"Datei ist fertig!", download:"Herunterladen", send:"An Telegram senden",
     sent:"Gesendet!", again:"Weiteres erstellen", error:"Fehler",
     confirmTitle:"Bestellung bestätigen", confirmYes:"Bestätigen", cancelBtn:"Abbrechen", serviceLabel:"Dienst", priceLabel:"Preis", freeLabel:"Kostenlos",
+    dailyFree:"🎁 Gratis: {remaining}/{limit} übrig", dailyUsed:"💳 Gratis-Limit aufgebraucht — {price} Som vom Guthaben",
+    dailyNone:"⏳ Gratis-Limit aufgebraucht — erneuert sich in 24 Std.", topup:"💰 Guthaben aufladen",
     chat:"AI Chat", chatPh:"Schreiben Sie Ihre Frage…", chatEmpty:"Stellen Sie eine Frage — ich antworte und führe das Gespräch fort.", chatThinking:"Denke nach…",
     date:"Datum",
     fileGone:"Für diese Bestellung ist keine Datei gespeichert — das Dokument lässt sich neu erstellen.",
@@ -319,6 +329,8 @@ const T = {
     ready:"Le fichier est prêt !", download:"Télécharger", send:"Envoyer sur Telegram",
     sent:"Envoyé !", again:"Créer un autre", error:"Erreur",
     confirmTitle:"Confirmez la commande", confirmYes:"Confirmer", cancelBtn:"Annuler", serviceLabel:"Service", priceLabel:"Prix", freeLabel:"Gratuit",
+    dailyFree:"🎁 Gratuit : {remaining}/{limit} restants", dailyUsed:"💳 Limite gratuite épuisée — {price} soums du solde",
+    dailyNone:"⏳ Limite gratuite épuisée — renouvellement dans 24 h.", topup:"💰 Recharger le solde",
     chat:"AI Chat", chatPh:"Écrivez votre question…", chatEmpty:"Posez une question — je réponds et je continue la conversation.", chatThinking:"Je réfléchis…",
     date:"Date",
     fileGone:"Aucun fichier n’est conservé pour cette commande — vous pouvez recréer le document.",
@@ -340,6 +352,7 @@ const SUBJ_AUTO = {uz:"❓ Belgilanmasin — mavzu bo‘yicha", ru:"❓ Не у�
 
 const state = {
   lang:"uz", token:"", user:null, services:[], designs:[], subjects:[], history:[],
+  daily:null, prices:{},
   freeMode:true, tab:"home", service:null, job:null, plan:"", busy:false,
   form:{ topic:"", pages:"", words:"", questions:"", count:10, lang:"uz", format:"docx",
          author:"", institution:"", faculty:"", dept:"", subject:"", checker:"", email:"",
@@ -365,8 +378,66 @@ async function api(path, options){
   const response = await fetch(path, Object.assign({headers:{"Content-Type":"application/json"}}, options));
   let data = {};
   try { data = await response.json(); } catch(e){ data = {}; }
-  if(!response.ok || data.ok === false){ throw new Error((data && data.message) || ("HTTP " + response.status)); }
+  if(!response.ok || data.ok === false){
+    const error = new Error((data && data.message) || ("HTTP " + response.status));
+    // Server javobi (topup/limit/price maydonlari) chaqiruvchiga yetib borishi kerak.
+    error.data = data; error.status = response.status;
+    throw error;
+  }
   return data;
+}
+
+// Matndagi {kalit} o'rnini to'ldiradi.
+function fill(template, values){
+  return String(template == null ? "" : template).replace(/\{(\w+)\}/g,
+    (match, key) => (values && values[key] != null ? values[key] : match));
+}
+
+function dailyFor(code){
+  const services = (state.daily && state.daily.services) || {};
+  return services[code] || null;
+}
+
+// Xizmat narxi va qolgan bepul limitini bitta yorliqda qaytaradi.
+function priceNote(item){
+  const code = item.code;
+  const price = Number(item.price != null ? item.price : ((state.prices || {})[code] || 0));
+  const daily = dailyFor(code);
+  if (!daily) return state.freeMode ? t("freeLabel") : (price > 0 ? price + " so‘m" : t("freeLabel"));
+  if (daily.remaining > 0) return fill(t("dailyFree"), daily);
+  if (price > 0) return fill(t("dailyUsed"), {price});
+  return t("dailyNone");
+}
+
+async function refreshProfile(){
+  if (!state.token) return;
+  try {
+    const data = await api(`/api/mini/profile?token=${encodeURIComponent(state.token)}`);
+    state.user = data.user || state.user;
+    state.history = data.history || state.history;
+    state.daily = data.daily || state.daily;
+    state.prices = data.prices || state.prices;
+  } catch (error) { /* profil yangilanmasa ham ish davom etadi */ }
+}
+
+// Kunlik limit tugaganda: hisobni to'ldirish uchun botga o'tish taklifi.
+function renderLimit(message){
+  const botLink = window.__BOT_LINK__ || "https://t.me/Talaba_AI_SlideBot";
+  app.innerHTML = `<div class="wrap">
+    <div class="head"><button class="back" id="back">‹</button><h1>💳 ${esc(t("topup"))}</h1></div>
+    <div class="card"><p class="muted" style="margin:0">${esc(message || t("dailyNone"))}</p></div>
+    <div class="stack">
+      <button class="btn" id="toBot">💰 ${esc(t("topup"))}</button>
+      <button class="btn ghost" id="later">${esc(t("close"))}</button>
+    </div>
+  </div>`;
+  document.getElementById("toBot").onclick = () => {
+    if (tg && tg.openTelegramLink) tg.openTelegramLink(botLink);
+    else window.location.href = botLink;
+  };
+  const back = () => { state.service = null; state.tab = "home"; state.checkOpen = false; render(); };
+  document.getElementById("back").onclick = back;
+  document.getElementById("later").onclick = back;
 }
 
 function switchTab(tab){
@@ -389,6 +460,8 @@ function boot(initPayload){
   state.designs = initPayload.designs || [];
   state.subjects = initPayload.subjects || [];
   state.history = initPayload.history || [];
+  state.daily = initPayload.daily || null;
+  state.prices = initPayload.prices || {};
   state.freeMode = !!initPayload.free_mode;
   state.form.lang = state.lang;
   tabs.style.display = "flex";
@@ -477,7 +550,7 @@ function header(){
   const initial = (name[0] || "T").toUpperCase();
   return `<div class="top">
     <div class="avatar">${esc(initial)}</div>
-    <div class="hello"><b>${esc(name)}</b><span>${state.freeMode ? esc(t("freeMode")) : esc(t("bal")) + ": " + (state.user.balance||0) + " so‘m"}</span></div>
+    <div class="hello"><b>${esc(name)}</b><span>${esc(t("bal"))}: ${state.user.balance||0} so‘m</span></div>
     <div class="pill">💎 ${state.user.balance||0}</div>
   </div>`;
 }
@@ -487,7 +560,7 @@ function renderHome(){
     <div class="svc" data-svc="${esc(item.code)}">
       <div class="emoji">${FILES[item.code] || item.emoji || "📄"}</div>
       <div class="name">${esc(item.name)}</div>
-      <div class="meta">${optionSummary(item)}</div>
+      <div class="meta">${esc(optionSummary(item))} · ${esc(priceNote(item))}</div>
     </div>`).join("");
   // Botdagi kabi ikkala asosiy amal yonma-yon va rangli.
   const hero = `<div class="hero">
@@ -550,7 +623,7 @@ function renderConfirm(){
   const options = currentOptions();
   const langName = (LANGS.find(([code]) => code === state.form.lang) || ["uz", "O‘zbekcha"])[1];
   const design = (state.designs.find(d => d.key === state.form.design_key) || {}).name || "";
-  const price = state.freeMode ? t("freeLabel") : ((item.price || 0) + " so‘m");
+  const price = priceNote(item);
   const extra = state.form.author ? `<div class="kv"><span>${esc(t("author"))}</span><b>${esc(state.form.author)}</b></div>` : "";
   app.innerHTML = `<div class="wrap">
     <div class="head"><button class="back" id="back">‹</button><h1>${esc(t("confirmTitle"))}</h1></div>
@@ -753,6 +826,8 @@ async function startGeneration(){
     state.job = data.job;
     renderProgress();
   } catch (error) {
+    // Kunlik limit tugagan yoki balans yetmagan: to'ldirish taklif qilinadi.
+    if (error.data && error.data.topup){ renderLimit(error.message); return; }
     toast(error.message || t("error"));
     if (button) { button.disabled = false; button.textContent = t("make") + " →"; }
   }
@@ -787,8 +862,8 @@ async function pollJob(timer){
     const barEl = document.getElementById("bar");
     if (textEl) textEl.textContent = data.status === "error" ? t("error") : t(stage[0]);
     if (barEl) barEl.style.width = (data.status === "error" ? 100 : stage[1]) + "%";
-    if (data.status === "done"){ clearInterval(timer); return renderDone(data); }
-    if (data.status === "error"){ clearInterval(timer); return renderError(data.error); }
+    if (data.status === "done"){ clearInterval(timer); await refreshProfile(); return renderDone(data); }
+    if (data.status === "error"){ clearInterval(timer); await refreshProfile(); return renderError(data.error); }
     setTimeout(() => pollJob(timer), 1800);
   } catch (error) {
     clearInterval(timer);
@@ -850,6 +925,7 @@ function renderCheck(){
     <div class="head"><button class="back" id="back">‹</button><h1>🔍 ${esc(t("checkTitle"))}</h1></div>
     <div class="card">
       <p class="muted" style="margin:0 0 4px">${esc(t("checkIntro"))}</p>
+      <p class="field-note" style="margin:0 0 8px">${esc(priceNote({code:"check"}))}</p>
       <label>${esc(t("checkTopicLabel"))}</label>
       <textarea id="cTopic" placeholder="${esc(t("checkTopicPh"))}" ${disabled}>${esc(c.topic)}</textarea>
       <label>${esc(t("checkTextLabel"))}</label>
@@ -893,10 +969,18 @@ async function runCheck(){
       headers:{"X-Mini-Token": state.token}, body: form});
     let data = {};
     try { data = await response.json(); } catch (e) { data = {}; }
-    if (!response.ok || data.ok === false) throw new Error((data && data.message) || ("HTTP " + response.status));
-    c.report = data.report; c.busy = false; render();
+    if (!response.ok || data.ok === false) {
+      const error = new Error((data && data.message) || ("HTTP " + response.status));
+      error.data = data;
+      throw error;
+    }
+    c.report = data.report; c.busy = false;
+    await refreshProfile();
+    render();
   } catch (error) {
-    c.busy = false; renderCheck();
+    c.busy = false;
+    if (error.data && error.data.topup){ renderLimit(error.message); return; }
+    renderCheck();
     toast(error.message || t("error"));
   }
 }

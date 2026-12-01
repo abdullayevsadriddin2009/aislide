@@ -255,6 +255,44 @@ def _refund_service(tg_id, service, price=0):
     _release_generation(tg_id)
 
 
+def _daily_payload(tg_id):
+    """Mini App uchun har bir xizmat bo'yicha qolgan bepul limit."""
+    from services import PRICED_SERVICES
+    services_map = {}
+    for code in PRICED_SERVICES:
+        state = _daily_status(tg_id, code)
+        services_map[code] = {"limit": state["limit"], "used": state["used"],
+                              "remaining": state["remaining"],
+                              "reset_in": state["reset_in"]}
+    return {"limit": _daily_limit(), "services": services_map}
+
+
+def _prices_payload():
+    """Barcha xizmatlar narxi (tekshirish ham) — Mini App tasdiqlash oynasi uchun."""
+    from services import PRICED_SERVICES
+    return {code: _price(code) for code in PRICED_SERVICES}
+
+
+def _quota_error(quota):
+    """Limit/to'lov rad javobi: (json, HTTP status)."""
+    reason = quota.get("reason")
+    if reason == "blocked":
+        return {"ok": False, "error": "blocked",
+                "message": "Hisobingiz bloklangan. Admin bilan bog‘laning."}, 403
+    if reason == "absolute_limit":
+        return {"ok": False, "error": "limit",
+                "message": "Yaratish limiti tugadi. Admin bilan bog‘laning."}, 429
+    if reason == "balance":
+        return {"ok": False, "error": "balance", "topup": True,
+                "price": quota.get("price", 0),
+                "message": "Bugungi bepul limit tugadi. Balans yetarli emas — "
+                           "hisobni to‘ldiring."}, 402
+    return {"ok": False, "error": "limit", "topup": True,
+            "price": quota.get("price", 0),
+            "message": "Bugungi bepul limit tugadi. Narx belgilanmagan — "
+                       "admin bilan bog‘laning."}, 429
+
+
 def _price(service):
     default = int(SERVICES.get(service, {}).get("price", 0) or 0)
     try:
@@ -477,7 +515,7 @@ def api_init():
         return jsonify({"ok": False, "error": "auth", "code": _LAST_INIT_ERROR or "auth",
                         "message": "Mini App faqat Telegram ichidan ochiladi."}), 401
     uid = int(tg_user["id"])
-    row = _ensure_user(uid, tg_user.get("username"), tg_user.get("first_name"))
+    _ensure_user(uid, tg_user.get("username"), tg_user.get("first_name"))
     profile, history = _profile(uid)
     lang = str(data.get("lang") or profile.get("lang") or "uz").lower()
     if lang not in ALL_LANGS:
@@ -490,6 +528,8 @@ def api_init():
         "languages": list(ALL_LANGS),
         "free_mode": _setting("free_mode", "1") == "1",
         "max_active": MAX_ACTIVE_PER_USER,
+        "daily": _daily_payload(uid),
+        "prices": _prices_payload(),
     }
     payload.update(_services_payload(lang))
     return jsonify(payload)
@@ -502,7 +542,9 @@ def api_profile():
         return _unauthorized()
     profile, history = _profile(uid)
     return jsonify({"ok": True, "user": profile, "history": history,
-                    "free_mode": _setting("free_mode", "1") == "1"})
+                    "free_mode": _setting("free_mode", "1") == "1",
+                    "daily": _daily_payload(uid),
+                    "prices": _prices_payload()})
 
 
 @mini.route("/api/mini/orders", methods=["GET"])
@@ -675,6 +717,10 @@ def api_check():
     uid = _token_user()
     if not uid:
         return _unauthorized()
+    access = _user_access(uid)
+    if access["blocked"]:
+        return jsonify({"ok": False, "error": "blocked",
+                        "message": "Hisobingiz bloklangan. Admin bilan bog‘laning."}), 403
     import essay_checker
     from texts import t as text_of
 
@@ -720,6 +766,12 @@ def api_check():
     if len(body) < 40:
         return jsonify({"ok": False, "error": "empty",
                         "message": text_of("check_empty", lang)}), 400
+    # Tekshirish ham xizmat: botdagi kabi kunlik bepul limit hisoblanadi.
+    # AI javob bera olmasa, olingan birlik qaytariladi.
+    quota = _reserve_service(uid, "check")
+    if not quota["ok"]:
+        body_json, status = _quota_error(quota)
+        return jsonify(body_json), status
     try:
         print(f"[mini] check matn: {essay_checker.word_count(body)} so'z "
               f"(rasm={from_image})", flush=True)
@@ -729,6 +781,7 @@ def api_check():
         print(f"[mini] check xatosi: {type(exc).__name__}: {exc}", flush=True)
         report = None
     if not report:
+        _refund_service(uid, "check", 0 if quota["free"] else quota["price"])
         return jsonify({"ok": False, "error": "check",
                         "message": text_of("check_ai", lang)}), 502
     if report.get("not_graded"):
@@ -820,6 +873,22 @@ def _start_job(user_id, payload):
     return job_id
 
 
+def _refund_job_quota(job):
+    """Yaratish xato bilan tugasa: kunlik birlik va to'lov qaytariladi (bir marta)."""
+    if not job or job.get("quota_refunded"):
+        return
+    payload = job.get("payload") or {}
+    quota = payload.get("_quota") or {}
+    if not quota:
+        return
+    job["quota_refunded"] = True
+    try:
+        _refund_service(job.get("user_id"), payload.get("service", ""),
+                        int(quota.get("price") or 0))
+    except Exception:
+        pass
+
+
 def _worker(job_id):
     with _SEMAPHORE:
         try:
@@ -829,6 +898,7 @@ def _worker(job_id):
             if job:
                 job["status"] = "error"
                 job["error"] = str(exc)[:300]
+                _refund_job_quota(job)
 
 
 async def _generate(job_id):
@@ -944,6 +1014,7 @@ async def _generate(job_id):
         job["status"] = "error"
         job["stage"] = "error"
         job["error"] = str(exc)[:300] or exc.__class__.__name__
+        _refund_job_quota(job)
 
 
 def _store_file(order_id, content, ext, filename):
@@ -1075,22 +1146,11 @@ def api_generate():
     # qilinadi. Limit hisobi faqat ish haqiqatan boshlanganda saqlanadi.
     quota = _reserve_service(uid, service)
     if not quota["ok"]:
-        reason = quota["reason"]
-        if reason == "blocked":
-            return jsonify({"ok": False, "error": "blocked",
-                            "message": "Hisobingiz bloklangan. Admin bilan bog‘laning."}), 403
-        if reason == "absolute_limit":
-            return jsonify({"ok": False, "error": "limit",
-                            "message": "Yaratish limiti tugadi. Admin bilan bog‘laning."}), 429
-        if reason == "balance":
-            return jsonify({"ok": False, "error": "balance", "topup": True,
-                            "price": quota["price"],
-                            "message": "Bugungi bepul limit tugadi. Balans yetarli emas — "
-                                       "hisobni to‘ldiring."}), 402
-        return jsonify({"ok": False, "error": "limit", "topup": True,
-                        "price": quota["price"],
-                        "message": "Bugungi bepul limit tugadi. Narx belgilanmagan — "
-                                   "admin bilan bog‘laning."}), 429
+        body, status = _quota_error(quota)
+        return jsonify(body), status
+    # Ish xato bilan tugasa, bu birlik (yoki to'lov) qaytariladi.
+    payload["_quota"] = {"free": bool(quota["free"]),
+                         "price": 0 if quota["free"] else int(quota["price"])}
     job_id = _start_job(uid, payload)
     if not job_id:
         _refund_service(uid, service, 0 if quota["free"] else quota["price"])

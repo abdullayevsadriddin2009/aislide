@@ -338,7 +338,8 @@ async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
             await message.answer(daily_limit_message(quota, "check", lang),
                                  reply_markup=balance_kb(lang))
             return
-        await state.update_data(check_quota=True)
+        await state.update_data(
+            check_quota=True, check_paid=0 if quota["free"] else quota["price"])
     if waiting is None:
         waiting = await message.answer(t("check_waiting", lang))
     print(f"[check] matn: {essay_checker.word_count(text)} so'z (rasm={from_image})", flush=True)
@@ -354,6 +355,13 @@ async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
         import ai_api
         reason = getattr(ai_api, "LAST_ERROR", "") or ""
         print(f"[check] hisobot olinmadi: {reason}", flush=True)
+        # AI javob bera olmadi: olingan kunlik birlik (va to'lov) qaytariladi.
+        try:
+            await db.refund_service(message.from_user.id, "check",
+                                    int(data.get("check_paid") or 0))
+            await state.update_data(check_quota=False, check_paid=0)
+        except Exception as exc:
+            print(f"[check] limitni qaytarib bo'lmadi: {exc}", flush=True)
         try:
             await waiting.edit_text(t("check_ai", lang), reply_markup=_retry_kb(lang))
         except Exception:

@@ -144,7 +144,7 @@ def check_action(cid, action):
 def settings():
     if not login_required(): return redirect("/login")
     if request.method == "POST":
-        for k in ("referral_percent", "payment_info", "free_mode"):
+        for k in ("referral_percent", "payment_info", "free_mode", "daily_free_limit"):
             v = request.form.get(k)
             if v is not None:
                 q("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
@@ -152,13 +152,16 @@ def settings():
     ref = q("SELECT value FROM settings WHERE key='referral_percent'")
     pay = q("SELECT value FROM settings WHERE key='payment_info'")
     free = q("SELECT value FROM settings WHERE key='free_mode'")
+    daily = q("SELECT value FROM settings WHERE key='daily_free_limit'")
     ref_value = html.escape(str(ref[0]['value'] if ref else '10'), quote=True)
     pay_value = html.escape(str(pay[0]['value'] if pay else ''))
     free_value = html.escape(str(free[0]['value'] if free else '1'), quote=True)
+    daily_value = html.escape(str(daily[0]['value'] if daily else '3'), quote=True)
     content = f"""<div class="card"><h3>Settings</h3><form method="post">
     <label>Referral percent:</label><input name="referral_percent" value="{ref_value}">
     <label>Payment info:</label><textarea name="payment_info" rows="4">{pay_value}</textarea>
     <label>Mode (1=free, 0=paid):</label><input name="free_mode" value="{free_value}">
+    <label>Free creations per service per day:</label><input name="daily_free_limit" value="{daily_value}">
     <button class="btn green">Save</button></form></div>"""
     return PAGE.replace("{{content|safe}}", content)
 

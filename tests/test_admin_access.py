@@ -131,6 +131,20 @@ class AccessRuntimeTests(unittest.TestCase):
             self.assertNotEqual(t("blocked_user", lang), "blocked_user", lang)
             self.assertIn("{limit}", t("gen_limit_reached", lang), lang)
 
+    def test_admin_menu_buttons_map_to_handlers_in_every_state(self):
+        # Admin kiritish holatida bo'lsa ham menyu tugmalari o'z bo'limini ochadi.
+        from handlers.admin import _admin_menu_target
+        cases = {
+            "📊 Statistika": "adm_stats", "📢 Broadcast": "adm_broadcast",
+            "📢 Majburiy obuna": "adm_channel", "✅ Cheklar": "adm_checks",
+            "👤 Foydalanuvchi": "adm_users", "💲 Narxlar": "adm_prices",
+            "🎁 Referal bonus": "adm_ref", "💳 To'lov rekvizitlari": "adm_payment",
+            "🎚 Kunlik limit": "adm_daily_limit", "⬅️ Orqaga": "adm_back",
+        }
+        for label, expected in cases.items():
+            self.assertEqual(_admin_menu_target(label), expected, label)
+        self.assertIsNone(_admin_menu_target("5000"))
+
     def test_middleware_stops_a_blocked_user(self):
         event = SimpleNamespace(answer=AsyncMock())
         handler = AsyncMock(return_value="handled")

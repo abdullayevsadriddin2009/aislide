@@ -47,6 +47,9 @@ services:
         sync: false                # https://<servis-domeni> — Mini App manzili
       - key: FREE_MODE
         value: "1"
+      # Har bir xizmatdan kuniga nechta bepul yaratish (admin paneldan ham o'zgartiriladi)
+      - key: DAILY_FREE_LIMIT
+        value: "3"
       - key: DATA_DIR
         value: /opt/render/project/src/data
       - key: PIXABAY_KEY

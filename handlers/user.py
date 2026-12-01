@@ -3,18 +3,18 @@ import random
 import re
 import time
 
-from aiogram import Router, F, types
+from aiogram import Router, F
 from aiogram.filters import Command, CommandStart, CommandObject
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
 import config
 import database as db
-from texts import t, btn_all
+from texts import t
 from keyboards import _paint
-from keyboards import (main_kb, mini_app_kb, bot_lang_kb, balance_kb, check_review_kb,
+from keyboards import (main_kb, mini_app_kb, bot_lang_kb, check_review_kb,
                        services_all_kb, chat_kb, chat_labels)
-from states import TopUp, Chat, Creation, Admin
-from services import (SERVICES, PRICED_SERVICES, SUBSCRIPTION_PLANS,
+from states import TopUp, Chat, Creation
+from services import (PRICED_SERVICES, SUBSCRIPTION_PLANS,
                       service_name, ALL_LANGS)
 
 router = Router()
@@ -75,8 +75,12 @@ async def _is_subscribed(bot, user_id):
     try:
         member = await bot.get_chat_member(channel, user_id)
         return member.status in ["member", "administrator", "creator"]
-    except Exception:
-        return False
+    except Exception as exc:
+        # Bot kanalga admin qilinmagan yoki Telegram vaqtincha javob bermasa,
+        # barcha foydalanuvchilarni bloklab qo'ymaymiz (fail-open).
+        print(f"[sub] obunani tekshirib bo'lmadi ({channel}): {type(exc).__name__}: {exc}",
+              flush=True)
+        return True
 
 async def _sub_message(bot, event, lang="uz"):
     """Obuna bo'lmagan foydalanuvchiga xabar."""
@@ -120,7 +124,8 @@ async def cb_bot_lang(call: CallbackQuery, state: FSMContext):
         return
     
     try:
-        await call.message.answer(t("welcome", lang_code), reply_markup=main_kb(lang_code))
+        await call.message.answer(t("welcome", lang_code, limit=await db.get_daily_limit()),
+                                  reply_markup=main_kb(lang_code))
     except Exception:
         pass
 
@@ -188,7 +193,8 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext)
     # 4. Referal bonus (qayta foydalanuvchilar uchun ham tekshiriladi)
     await _award_referral_bonus(message.bot, message.from_user.id)
     try:
-        await message.answer(t("welcome", lang), reply_markup=main_kb(lang))
+        await message.answer(t("welcome", lang, limit=await db.get_daily_limit()),
+                             reply_markup=main_kb(lang))
     except Exception:
         pass
 
@@ -210,7 +216,8 @@ async def cmd_reset(message: Message, state: FSMContext):
     await state.clear()
     lang = await _lang(message.from_user.id)
     try:
-        await message.answer(t("welcome", lang), reply_markup=main_kb(lang))
+        await message.answer(t("welcome", lang, limit=await db.get_daily_limit()),
+                             reply_markup=main_kb(lang))
     except Exception:
         pass
 
@@ -223,7 +230,8 @@ async def cmd_price(message: Message):
     prices = await db.get_all_prices()
     lines = [f'{PRICED_SERVICES.get(c, {}).get("emoji", "")} {service_name(c, lang)} — {p} so\'m'
              for c, p in prices.items()]
-    await message.answer(t("prices", lang, price_list="\n".join(lines)))
+    await message.answer(t("prices", lang, price_list="\n".join(lines),
+                           limit=await db.get_daily_limit()))
 
 @router.message(Command("balance"))
 async def cmd_balance(message: Message):
@@ -598,8 +606,15 @@ async def btn_help(message: Message):
 @router.message(TopUp.amount)
 async def topup_amount(message: Message, state: FSMContext):
     lang = await _lang(message.from_user.id)
+    if await handle_menu_action(message, state):
+        return
+    raw = (message.text or "").strip()
+    if raw.startswith("⬅") or raw.casefold() in ("bekor qilish", "отмена", "cancel"):
+        await state.clear()
+        await message.answer(t("cancelled", lang), reply_markup=main_kb(lang))
+        return
     try:
-        amount = int(message.text.strip())
+        amount = int(raw.replace(" ", "").replace(",", ""))
     except Exception:
         await message.answer(t("invalid_amount", lang)); return
     if amount < config.MIN_TOPUP:
@@ -613,6 +628,22 @@ async def topup_amount(message: Message, state: FSMContext):
     else:
         pay_text = await db.get_setting("payment_info", config.DEFAULT_PAYMENT_INFO)
     await message.answer(t("payment_info", lang, payment_info=pay_text, amount=amount))
+
+@router.message(TopUp.check_photo)
+async def topup_need_photo(message: Message, state: FSMContext):
+    """Chek rasm emas (matn/fayl) kelsa — foydalanuvchi javobsiz qolmasin."""
+    if message.photo:
+        return
+    lang = await _lang(message.from_user.id)
+    if await handle_menu_action(message, state):
+        return
+    raw = (message.text or "").strip()
+    if raw.startswith("⬅") or raw.casefold() in ("bekor qilish", "отмена", "cancel"):
+        await state.clear()
+        await message.answer(t("cancelled", lang), reply_markup=main_kb(lang))
+        return
+    await message.answer(t("topup_need_photo", lang))
+
 
 @router.message(TopUp.check_photo, F.photo)
 async def topup_check_photo(message: Message, state: FSMContext):
