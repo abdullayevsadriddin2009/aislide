@@ -2,7 +2,7 @@ from aiogram.types import (ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMa
 from aiogram.types import WebAppInfo
 import config
 from texts import t
-from services import SERVICES, service_name
+from services import SERVICES, PRICED_SERVICES, service_name
 # Eski dizaynlarga tegishli importlar olib tashlandi
 from designs import SUBJECT_KEYS, subject_name, LANGUAGES, DESIGNS, DESIGN_KEYS, design_name
 
@@ -68,6 +68,7 @@ def admin_kb(lang="uz"):
         [KeyboardButton(text="✅ Cheklar"), KeyboardButton(text="👤 Foydalanuvchi")],
         [KeyboardButton(text="💲 Narxlar"), KeyboardButton(text="🎁 Referal bonus")],
         [KeyboardButton(text="💳 To'lov rekvizitlari"), KeyboardButton(text="📢 Majburiy obuna")],
+        [KeyboardButton(text=t("adm_btn_daily_limit", lang))],
         [KeyboardButton(text=t("btn_back", lang))],
     ]
     return ReplyKeyboardMarkup(keyboard=_paint(rows), resize_keyboard=True)
@@ -87,6 +88,9 @@ def admin_user_kb(uid, blocked=False, lang="uz"):
         [InlineKeyboardButton(text=t("adm_btn_limit", lang), callback_data=f"admlim:{uid}"),
          InlineKeyboardButton(text=t("adm_btn_limit_clear", lang),
                               callback_data=f"admlimclr:{uid}")],
+        # Kunlik bepul limitni qo'lda yangilash (masalan foydalanuvchi so'rasa).
+        [InlineKeyboardButton(text=t("adm_btn_daily_reset", lang),
+                              callback_data=f"admdayreset:{uid}")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
@@ -274,7 +278,8 @@ def check_review_kb(check_id, lang="uz"):
 # ===== Narxlar (admin) =====
 def price_kb(lang="uz"):
     rows = []
-    for code, s in SERVICES.items():
+    # Tekshirish xizmati ham narxga ega: kunlik bepul limit tugagach u ham pulli.
+    for code, s in PRICED_SERVICES.items():
         rows.append([InlineKeyboardButton(text=f'{s["emoji"]} {service_name(code, lang)}', callback_data=f"setprice:{code}")])
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 

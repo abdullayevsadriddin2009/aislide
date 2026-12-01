@@ -2,7 +2,7 @@ import aiosqlite
 import json
 import time
 import db_firebase
-from config import DB_PATH, FREE_MODE, DEFAULT_PAYMENT_INFO
+from config import DB_PATH, FREE_MODE, DEFAULT_PAYMENT_INFO, DAILY_FREE_LIMIT
 from services import DEFAULT_REFERRAL_BONUS
 
 _db = None
@@ -55,6 +55,13 @@ async def _init():
         user_id INTEGER, amount INTEGER, photo_file_id TEXT,
         status TEXT DEFAULT 'pending', created_at INTEGER, reviewed_by INTEGER
     );
+    CREATE TABLE IF NOT EXISTS daily_usage (
+        user_id INTEGER,
+        service TEXT,
+        used INTEGER DEFAULT 0,
+        window_start INTEGER DEFAULT 0,
+        PRIMARY KEY(user_id, service)
+    );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS chat_messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,6 +94,7 @@ async def _init():
     await set_setting("payment_info", DEFAULT_PAYMENT_INFO, if_not_exists=True)
     await set_setting("free_mode", "1" if FREE_MODE else "0", if_not_exists=True)
     await set_setting("referral_bonus", str(DEFAULT_REFERRAL_BONUS), if_not_exists=True)
+    await set_setting("daily_free_limit", str(max(0, DAILY_FREE_LIMIT)), if_not_exists=True)
 
 
 # ---------- Firebase'dan tiklash (kod yangilanganda ma'lumot yo'qolmasin) ----------
@@ -331,6 +339,198 @@ async def use_generation(telegram_id):
     return allowed, await user_access(telegram_id)
 
 
+# ---------- Kunlik bepul limit (har bir xizmat uchun) ----------
+# Har bir (foydalanuvchi, xizmat) jufti uchun 24 soatlik oyna saqlanadi:
+# birinchi foydalanishdan 24 soat o'tgach hisoblagich noldan boshlanadi.
+DAILY_WINDOW = 24 * 3600
+
+
+async def get_daily_limit():
+    """Kuniga har bir xizmatdan nechta bepul yaratish mumkinligi."""
+    val = await get_setting("daily_free_limit", str(max(0, DAILY_FREE_LIMIT)))
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return max(0, DAILY_FREE_LIMIT)
+
+
+async def set_daily_limit(value):
+    """Kunlik bepul limitni saqlaydi (0 — bepul limit yo'q)."""
+    try:
+        limit = max(0, int(value))
+    except (TypeError, ValueError):
+        limit = max(0, DAILY_FREE_LIMIT)
+    await set_setting("daily_free_limit", str(limit))
+    return limit
+
+
+async def daily_status(telegram_id, service):
+    """Bitta xizmat uchun joriy 24 soatlik oyna holati.
+
+    ``remaining`` — qolgan bepul yaratishlar, ``reset_in`` — oyna yangilanishiga
+    qolgan soniya.
+    """
+    limit = await get_daily_limit()
+    now = int(time.time())
+    state = {"limit": limit, "used": 0, "remaining": limit,
+             "reset_in": 0, "window_start": now}
+    if limit <= 0:
+        state["remaining"] = 0
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT COALESCE(used,0) u, COALESCE(window_start,0) w"
+            " FROM daily_usage WHERE user_id=? AND service=?",
+            (int(telegram_id), str(service)))
+        row = await cur.fetchone()
+    except Exception:
+        row = None
+    if not row:
+        return state
+    start = int(row["w"] or 0)
+    used = int(row["u"] or 0)
+    if not start or now - start >= DAILY_WINDOW:
+        # Oyna tugagan: hisoblagich yangilanadi.
+        return state
+    state.update({"used": used, "window_start": start,
+                  "remaining": max(0, limit - used),
+                  "reset_in": max(0, start + DAILY_WINDOW - now)})
+    return state
+
+
+async def daily_summary(telegram_id):
+    """Faol 24 soatlik oynalardagi jami bepul foydalanishlar (admin kartochkasi)."""
+    limit = await get_daily_limit()
+    now = int(time.time())
+    used = 0
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT COALESCE(SUM(used),0) s FROM daily_usage"
+            " WHERE user_id=? AND window_start>?",
+            (int(telegram_id), now - DAILY_WINDOW))
+        row = await cur.fetchone()
+        used = int(row["s"] or 0)
+    except Exception:
+        used = 0
+    return {"limit": limit, "used": used}
+
+
+async def _bump_daily(telegram_id, service, status):
+    """Bepul birlikni hisobga oladi va yangi qiymatni qaytaradi."""
+    db = await get_db()
+    now = int(time.time())
+    used = int(status.get("used") or 0)
+    start = int(status.get("window_start") or 0)
+    if not start or now - start >= DAILY_WINDOW:
+        used, start = 0, now
+    used += 1
+    await db.execute(
+        "INSERT INTO daily_usage(user_id,service,used,window_start) VALUES(?,?,?,?)"
+        " ON CONFLICT(user_id,service) DO UPDATE SET used=excluded.used,"
+        " window_start=excluded.window_start",
+        (int(telegram_id), str(service), used, start))
+    await db.commit()
+    return used
+
+
+async def _charge_balance(telegram_id, price):
+    """Narxni avval bonusdan, keyin asosiy balansdan yechadi."""
+    u = await get_user(telegram_id)
+    if not u:
+        return False
+    bonus = int(u["bonus_balance"] or 0)
+    balance = int(u["balance"] or 0)
+    if bonus + balance < price:
+        return False
+    pay_bonus = min(bonus, price)
+    if pay_bonus:
+        await add_bonus_balance(telegram_id, -pay_bonus)
+    rest = price - pay_bonus
+    if rest:
+        await add_balance(telegram_id, -rest)
+    return True
+
+
+async def reserve_service(telegram_id, service):
+    """Xizmatdan foydalanishni hisobga oladi: bepul limit, keyin to'lov.
+
+    Qaytadi: ``ok`` (ruxsat), ``free`` (bepul limitdan), ``price`` (yechilgan
+    summa), ``reason`` (``blocked`` / ``absolute_limit`` / ``daily_limit`` /
+    ``balance``), kunlik holat va balans.
+    """
+    uid = int(telegram_id)
+    db = await get_db()
+    await _ensure_gen_columns(db)
+    access = await user_access(uid)
+    state = {"ok": False, "free": False, "price": 0, "reason": "",
+             "used": access["used"], "limit": access["limit"],
+             "remaining": access["remaining"], "reset_in": 0,
+             "daily_used": 0, "daily_limit": 0, "daily_remaining": 0,
+             "balance": 0}
+    u = await get_user(uid)
+    balance = int((u["balance"] or 0) + (u["bonus_balance"] or 0)) if u else 0
+    state["balance"] = balance
+    if access["blocked"]:
+        state["reason"] = "blocked"
+        return state
+    if access["remaining"] == 0:
+        # Admin qo'ygan umumiy limit (kunlikdan alohida).
+        state["reason"] = "absolute_limit"
+        return state
+
+    daily = await daily_status(uid, service)
+    state.update({"daily_used": daily["used"], "daily_limit": daily["limit"],
+                  "daily_remaining": daily["remaining"],
+                  "reset_in": daily["reset_in"]})
+    if daily["remaining"] > 0:
+        used = await _bump_daily(uid, service, daily)
+        await use_generation(uid)
+        state.update({"ok": True, "free": True, "daily_used": used,
+                      "daily_remaining": max(0, daily["limit"] - used)})
+        return state
+
+    price = await get_price(service)
+    state["price"] = price
+    if price <= 0:
+        state["reason"] = "daily_limit"
+        return state
+    if not await _charge_balance(uid, price):
+        state["reason"] = "balance"
+        return state
+    await use_generation(uid)
+    state.update({"ok": True, "free": False, "balance": max(0, balance - price)})
+    return state
+
+
+async def refund_service(telegram_id, service, price=0):
+    """Ish boshlanmay qolsa, kunlik birlikni va to'lovni qaytaradi."""
+    db = await get_db()
+    try:
+        await db.execute(
+            "UPDATE daily_usage SET used=MAX(0, COALESCE(used,0)-1)"
+            " WHERE user_id=? AND service=?", (int(telegram_id), str(service)))
+        await db.commit()
+    except Exception:
+        pass
+    if price:
+        try:
+            await add_balance(telegram_id, int(price))
+        except Exception:
+            pass
+
+
+async def reset_daily_usage(telegram_id):
+    """Foydalanuvchining barcha kunlik hisoblagichlarini nolga qaytaradi."""
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM daily_usage WHERE user_id=?", (int(telegram_id),))
+        await db.commit()
+    except Exception:
+        pass
+    return await get_daily_limit()
+
+
 async def add_balance(telegram_id, amount):
     db = await get_db()
     await db.execute("UPDATE users SET balance=balance+? WHERE telegram_id=?", (amount, telegram_id))
@@ -465,9 +665,9 @@ async def set_price(service_code, amount):
     await set_setting(f"price_{service_code}", str(amount))
 
 async def get_all_prices():
-    from services import SERVICES
+    from services import PRICED_SERVICES
     prices = {}
-    for code in SERVICES:
+    for code in PRICED_SERVICES:
         prices[code] = await get_price(code)
     return prices
 

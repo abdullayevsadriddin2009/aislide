@@ -149,6 +149,18 @@ TEXTS = {
         "blocked_user": "🚫 Hisobingiz bloklangan. Admin bilan bog'laning.",
         "blocked_user_lifted": "✅ Hisobingiz blokdan chiqarildi. Botdan yana foydalanishingiz mumkin.",
         "gen_limit_reached": "⛔️ Yaratish limiti tugadi ({used}/{limit}). Admin bilan bog'laning.",
+        "daily_free_note": "🎁 Bepul yaratish: qolgan {remaining}/{limit}",
+        "daily_paid_note": "💳 Bepul limit tugadi — {price} so'm balansdan yechiladi",
+        "daily_limit_reached": "⛔️ <b>{service}</b> uchun bugungi bepul limit tugadi ({used}/{limit}).\n\n💳 Pulli davom ettirish: <b>{price} so'm</b>\n💰 Balansingiz: {balance} so'm\n\nHisobni to'ldirsangiz, shu xizmatdan cheklovsiz foydalanasiz.\n⏳ Bepul limit {hours} soatdan keyin yangilanadi.",
+        "daily_balance_low": "❌ Balans yetarli emas — avval hisobni to'ldiring.",
+        "daily_limit_no_price": "⛔️ <b>{service}</b> uchun bugungi bepul limit tugadi ({used}/{limit}).\n\nNarx hali belgilanmagan — admin bilan bog'laning.\n⏳ Bepul limit {hours} soatdan keyin yangilanadi.",
+        "adm_btn_daily_limit": "🎚 Kunlik limit",
+        "adm_daily_limit_current": "🎚 <b>Kunlik bepul limit</b>\n\nHar bir foydalanuvchi har bir xizmatdan (esse tekshirish ham) kuniga <b>{limit}</b> ta bepul yaratadi. 24 soatdan keyin yangilanadi.\n\nLimit tugasa: narx belgilangan bo'lsa balansdan yechiladi, aks holda «hisobni to'ldirish» taklif qilinadi.\n\nYangi limitni yozing (0 — bepul limit yo'q):",
+        "adm_daily_limit_saved": "✅ Kunlik bepul limit: {limit} ta (har bir xizmat uchun)",
+        "adm_daily_limit_invalid": "❌ Noto'g'ri qiymat. 0 yoki undan katta butun son yozing.",
+        "adm_btn_daily_reset": "🔄 Kunlik limitni yangilash",
+        "adm_daily_reset_ok": "✅ Kunlik limit yangilandi: yana {limit} ta bepul yaratish mumkin.",
+        "adm_daily_line": "📅 Bugun bepul ishlatilgan: {used} ta (har xizmatga {limit} ta)",
         "adm_invalid_amount": "❌ Noto'g'ri summa.",
         "adm_balance_updated": "✅ Yangi balans: {balance} so'm",
         "adm_prices_current": "💲 <b>Joriy narxlar</b> (0=bepul):\n\n{lines}\n\nO'zgartirish uchun tanlang:",
@@ -327,6 +339,18 @@ TEXTS = {
         "blocked_user": "🚫 Ваш аккаунт заблокирован. Свяжитесь с администратором.",
         "blocked_user_lifted": "✅ Ваш аккаунт разблокирован. Вы снова можете пользоваться ботом.",
         "gen_limit_reached": "⛔️ Лимит создания исчерпан ({used}/{limit}). Свяжитесь с администратором.",
+        "daily_free_note": "🎁 Бесплатно: осталось {remaining}/{limit}",
+        "daily_paid_note": "💳 Бесплатный лимит исчерпан — {price} сум спишется с баланса",
+        "daily_limit_reached": "⛔️ Бесплатный лимит на сегодня для «<b>{service}</b>» исчерпан ({used}/{limit}).\n\n💳 Продолжить платно: <b>{price} сум</b>\n💰 Ваш баланс: {balance} сум\n\nПосле пополнения сервис работает без ограничений.\n⏳ Бесплатный лимит обновится через {hours} ч.",
+        "daily_balance_low": "❌ Недостаточно средств — пополните счёт.",
+        "daily_limit_no_price": "⛔️ Бесплатный лимит на сегодня для «<b>{service}</b>» исчерпан ({used}/{limit}).\n\nЦена пока не задана — свяжитесь с администратором.\n⏳ Бесплатный лимит обновится через {hours} ч.",
+        "adm_btn_daily_limit": "🎚 Дневной лимит",
+        "adm_daily_limit_current": "🎚 <b>Дневной бесплатный лимит</b>\n\nКаждый пользователь получает <b>{limit}</b> бесплатных созданий для каждого сервиса (включая проверку эссе) в сутки. Через 24 часа лимит обновляется.\n\nКогда лимит исчерпан: если задана цена — списание с баланса, иначе предлагается пополнение.\n\nВведите новый лимит (0 — без бесплатных):",
+        "adm_daily_limit_saved": "✅ Дневной лимит: {limit} (для каждого сервиса)",
+        "adm_daily_limit_invalid": "❌ Неверное значение. Введите целое число 0 или больше.",
+        "adm_btn_daily_reset": "🔄 Обновить дневной лимит",
+        "adm_daily_reset_ok": "✅ Дневной лимит обновлён: снова {limit} бесплатных созданий.",
+        "adm_daily_line": "📅 Бесплатно сегодня: {used} (по {limit} на сервис)",
         "adm_invalid_amount": "❌ Неверная сумма.",
         "adm_balance_updated": "✅ Новый баланс: {balance} сум",
         "adm_prices_current": "💲 <b>Текущие цены</b> (0=бесплатно):\n\n{lines}\n\nВыберите для изменения:",
@@ -500,6 +524,18 @@ TEXTS = {
         "blocked_user": "🚫 Your account is blocked. Contact the administrator.",
         "blocked_user_lifted": "✅ Your account has been unblocked. You can use the bot again.",
         "gen_limit_reached": "⛔️ Creation limit reached ({used}/{limit}). Contact the administrator.",
+        "daily_free_note": "🎁 Free: {remaining}/{limit} left today",
+        "daily_paid_note": "💳 Free limit used up — {price} so'm will be deducted from balance",
+        "daily_limit_reached": "⛔️ Today's free limit for <b>{service}</b> is used up ({used}/{limit}).\n\n💳 Continue for <b>{price} so'm</b>\n💰 Your balance: {balance} so'm\n\nTop up your balance to keep using this service without limits.\n⏳ The free limit renews in {hours} h.",
+        "daily_balance_low": "❌ Insufficient balance — please top up.",
+        "daily_limit_no_price": "⛔️ Today's free limit for <b>{service}</b> is used up ({used}/{limit}).\n\nThe price is not set yet — contact the administrator.\n⏳ The free limit renews in {hours} h.",
+        "adm_btn_daily_limit": "🎚 Daily limit",
+        "adm_daily_limit_current": "🎚 <b>Daily free limit</b>\n\nEach user gets <b>{limit}</b> free creations for every service (essay check included) per day. It renews after 24 hours.\n\nWhen the limit is used up: if a price is set it is charged from the balance, otherwise the user is offered a top-up.\n\nEnter the new limit (0 — no free creations):",
+        "adm_daily_limit_saved": "✅ Daily limit: {limit} (per service)",
+        "adm_daily_limit_invalid": "❌ Invalid value. Enter an integer 0 or greater.",
+        "adm_btn_daily_reset": "🔄 Reset daily limit",
+        "adm_daily_reset_ok": "✅ Daily limit reset: {limit} free creations available again.",
+        "adm_daily_line": "📅 Free uses today: {used} ({limit} per service)",
         "adm_invalid_amount": "❌ Invalid amount.",
         "adm_balance_updated": "✅ New balance: {balance} so'm",
         "adm_prices_current": "💲 <b>Current prices</b> (0=free):\n\n{lines}\n\nSelect to change:",
@@ -663,6 +699,18 @@ TEXTS = {
         "adm_prices_current": "💲 <b>Güncel fiyatlar</b> (0=ücretsiz):\n\n{lines}\n\nDeğiştirmek için seçin:",
         "adm_enter_new_price": "{emoji} <b>{name}</b>\nMevcut: {cur} som\n\nYeni fiyatı yazın (0=ücretsiz):",
         "adm_price_saved": "✅ Kaydedildi: {name} = {amount} som",
+        "daily_free_note": "🎁 Ücretsiz: bugün {remaining}/{limit} kaldı",
+        "daily_paid_note": "💳 Ücretsiz limit doldu — {price} som bakiyeden düşülecek",
+        "daily_limit_reached": "⛔️ <b>{service}</b> için bugünkü ücretsiz limit doldu ({used}/{limit}).\n\n💳 Ücretli devam: <b>{price} som</b>\n💰 Bakiyeniz: {balance} som\n\nBakiye yüklerseniz bu hizmeti sınırsız kullanırsınız.\n⏳ Ücretsiz limit {hours} saat sonra yenilenir.",
+        "daily_balance_low": "❌ Bakiye yetersiz — lütfen bakiye yükleyin.",
+        "daily_limit_no_price": "⛔️ <b>{service}</b> için bugünkü ücretsiz limit doldu ({used}/{limit}).\n\nFiyat henüz belirlenmemiş — yöneticiyle iletişime geçin.\n⏳ Ücretsiz limit {hours} saat sonra yenilenir.",
+        "adm_btn_daily_limit": "🎚 Günlük limit",
+        "adm_daily_limit_current": "🎚 <b>Günlük ücretsiz limit</b>\n\nHer kullanıcı her hizmetten (deneme kontrolü dahil) günde <b>{limit}</b> ücretsiz oluşturur. 24 saat sonra yenilenir.\n\nLimit dolduğunda: fiyat varsa bakiyeden düşülür, yoksa bakiye yükleme önerilir.\n\nYeni limiti yazın (0 — ücretsiz yok):",
+        "adm_daily_limit_saved": "✅ Günlük limit: {limit} (her hizmet için)",
+        "adm_daily_limit_invalid": "❌ Geçersiz değer. 0 veya daha büyük tam sayı yazın.",
+        "adm_btn_daily_reset": "🔄 Günlük limiti yenile",
+        "adm_daily_reset_ok": "✅ Günlük limit yenilendi: yeniden {limit} ücretsiz oluşturma.",
+        "adm_daily_line": "📅 Bugün ücretsiz: {used} (hizmet başına {limit})",
         "adm_enter_ref_bonus": "🎁 Güncel referans bonusu: <b>{cur} som</b>\n\nYeni tutarı yazın:",
         "adm_ref_bonus_saved": "✅ Referans bonusu: {amount} som",
         "adm_choose_payment_type": "Ödeme türünü seçin:",
@@ -807,6 +855,18 @@ TEXTS = {
         "adm_prices_current": "💲 <b>Aktuelle Preise</b> (0=kostenlos):\n\n{lines}\n\nZum Ändern auswählen:",
         "adm_enter_new_price": "{emoji} <b>{name}</b>\nAktuell: {cur} Som\n\nNeuen Preis eingeben (0=kostenlos):",
         "adm_price_saved": "✅ Gespeichert: {name} = {amount} Som",
+        "daily_free_note": "🎁 Kostenlos: heute {remaining}/{limit} übrig",
+        "daily_paid_note": "💳 Gratis-Limit aufgebraucht — {price} Som werden vom Guthaben abgebucht",
+        "daily_limit_reached": "⛔️ Das heutige Gratis-Limit für <b>{service}</b> ist aufgebraucht ({used}/{limit}).\n\n💳 Kostenpflichtig weiter: <b>{price} Som</b>\n💰 Ihr Guthaben: {balance} Som\n\nNach dem Aufladen nutzen Sie den Dienst ohne Limit.\n⏳ Das Gratis-Limit erneuert sich in {hours} Std.",
+        "daily_balance_low": "❌ Guthaben reicht nicht — bitte aufladen.",
+        "daily_limit_no_price": "⛔️ Das heutige Gratis-Limit für <b>{service}</b> ist aufgebraucht ({used}/{limit}).\n\nDer Preis ist noch nicht gesetzt — kontaktieren Sie den Administrator.\n⏳ Das Gratis-Limit erneuert sich in {hours} Std.",
+        "adm_btn_daily_limit": "🎚 Tageslimit",
+        "adm_daily_limit_current": "🎚 <b>Tägliches Gratis-Limit</b>\n\nJeder Benutzer erhält <b>{limit}</b> kostenlose Erstellungen pro Dienst (inkl. Essay-Prüfung) pro Tag. Nach 24 Stunden wird es erneuert.\n\nIst das Limit aufgebraucht: bei gesetztem Preis wird vom Guthaben abgebucht, sonst wird Aufladen angeboten.\n\nNeues Limit eingeben (0 — kein Gratis-Kontingent):",
+        "adm_daily_limit_saved": "✅ Tageslimit: {limit} (pro Dienst)",
+        "adm_daily_limit_invalid": "❌ Ungültiger Wert. Ganzzahl 0 oder größer eingeben.",
+        "adm_btn_daily_reset": "🔄 Tageslimit zurücksetzen",
+        "adm_daily_reset_ok": "✅ Tageslimit zurückgesetzt: wieder {limit} kostenlose Erstellungen.",
+        "adm_daily_line": "📅 Heute kostenlos: {used} (je Dienst {limit})",
         "adm_enter_ref_bonus": "🎁 Aktueller Empfehlungsbonus: <b>{cur} Som</b>\n\nNeuen Betrag eingeben:",
         "adm_ref_bonus_saved": "✅ Empfehlungsbonus: {amount} Som",
         "adm_choose_payment_type": "Zahlungsart wählen:",
@@ -951,6 +1011,18 @@ TEXTS = {
         "adm_prices_current": "💲 <b>Prix actuels</b> (0=gratuit) :\n\n{lines}\n\nSélectionnez à modifier :",
         "adm_enter_new_price": "{emoji} <b>{name}</b>\nActuel : {cur} som\n\nSaisissez le nouveau prix (0=gratuit) :",
         "adm_price_saved": "✅ Enregistré : {name} = {amount} som",
+        "daily_free_note": "🎁 Gratuit : {remaining}/{limit} restants aujourd'hui",
+        "daily_paid_note": "💳 Limite gratuite épuisée — {price} soums seront débités du solde",
+        "daily_limit_reached": "⛔️ La limite gratuite du jour pour <b>{service}</b> est épuisée ({used}/{limit}).\n\n💳 Continuer en payant : <b>{price} soums</b>\n💰 Votre solde : {balance} soums\n\nRechargez votre solde pour utiliser ce service sans limite.\n⏳ La limite gratuite se renouvelle dans {hours} h.",
+        "daily_balance_low": "❌ Solde insuffisant — veuillez recharger.",
+        "daily_limit_no_price": "⛔️ La limite gratuite du jour pour <b>{service}</b> est épuisée ({used}/{limit}).\n\nLe prix n'est pas encore défini — contactez l'administrateur.\n⏳ La limite gratuite se renouvelle dans {hours} h.",
+        "adm_btn_daily_limit": "🎚 Limite quotidienne",
+        "adm_daily_limit_current": "🎚 <b>Limite gratuite quotidienne</b>\n\nChaque utilisateur reçoit <b>{limit}</b> créations gratuites par service (vérification d'essai incluse) par jour. Elle se renouvelle après 24 heures.\n\nQuand la limite est épuisée : si un prix est défini, il est débité du solde, sinon une recharge est proposée.\n\nSaisissez la nouvelle limite (0 — aucune création gratuite) :",
+        "adm_daily_limit_saved": "✅ Limite quotidienne : {limit} (par service)",
+        "adm_daily_limit_invalid": "❌ Valeur invalide. Saisissez un entier 0 ou plus.",
+        "adm_btn_daily_reset": "🔄 Réinitialiser la limite quotidienne",
+        "adm_daily_reset_ok": "✅ Limite quotidienne réinitialisée : {limit} créations gratuites de nouveau.",
+        "adm_daily_line": "📅 Gratuit aujourd'hui : {used} ({limit} par service)",
         "adm_enter_ref_bonus": "🎁 Bonus de parrainage actuel : <b>{cur} som</b>\n\nSaisissez le nouveau montant :",
         "adm_ref_bonus_saved": "✅ Bonus de parrainage : {amount} som",
         "adm_choose_payment_type": "Choisissez le type de paiement :",
@@ -984,6 +1056,28 @@ def t(key, lang="uz", **kwargs):
     except Exception:
         pass
     return txt
+
+def daily_limit_message(quota, service, lang="uz"):
+    """Kunlik bepul limit tugaganda ko'rsatiladigan xabar.
+
+    ``quota`` — ``database.reserve_service`` qaytargan holat: narx belgilangan
+    bo'lsa pulli davom ettirish taklif qilinadi, balans yetmasa — to'ldirish.
+    """
+    from services import service_name
+    reset_in = int(quota.get("reset_in") or 0)
+    hours = max(1, (reset_in + 3599) // 3600) if reset_in else 24
+    price = int(quota.get("price") or 0)
+    if price <= 0:
+        return t("daily_limit_no_price", lang, service=service_name(service, lang),
+                 used=quota.get("daily_used", 0), limit=quota.get("daily_limit", 0),
+                 hours=hours)
+    text = t("daily_limit_reached", lang, service=service_name(service, lang),
+             used=quota.get("daily_used", 0), limit=quota.get("daily_limit", 0),
+             price=price, balance=quota.get("balance", 0), hours=hours)
+    if quota.get("reason") == "balance":
+        text += "\n\n" + t("daily_balance_low", lang)
+    return text
+
 
 def btn_all(key):
     """Barcha 6 tildagi tugma matnini qaytaradi — filterlar uchun."""

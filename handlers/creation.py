@@ -5,13 +5,13 @@ from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeybo
 from aiogram.fsm.context import FSMContext
 import config
 import database as db
-from texts import t
+from texts import t, daily_limit_message
 from states import Creation
 from services import (SERVICES, service_name, ALL_LANGS, document_pages,
                       slide_body_count, slide_image_total)
 from keyboards import (option_kb_for, confirm_kb, main_kb, option_label,
                        languages_kb, format_kb, template_kb, slide_count_kb, subjects_kb,
-                       alphabet_kb, slide_format_kb)
+                       alphabet_kb, slide_format_kb, balance_kb)
 from designs import (subject_name, detect_subject_key, lang_full_name, SLIDE_COUNTS,
                      design_name, DESIGNS, DESIGN_KEYS, SUBJECT_KEYS)
 from ai_api import (generate, generate_slides_structured, get_last_error, search_images, download_image,
@@ -911,11 +911,22 @@ async def _show_confirm(event, state):
             if shown_fields:
                 param += " • " + " / ".join(shown_fields)
         
-    free_mode = (await db.get_setting("free_mode", "1")) == "1" or price == 0
+    # Kunlik bepul limit holati tasdiqlash oynasida ko'rsatiladi: foydalanuvchi
+    # pulli bo'lib qolishini oldindan biladi.
+    daily = await db.daily_status(user_id, service)
+    if daily["remaining"] > 0:
+        free_note = t("daily_free_note", lang, remaining=daily["remaining"],
+                      limit=daily["limit"])
+    elif price > 0:
+        free_note = t("daily_paid_note", lang, price=price)
+    else:
+        reset_in = int(daily.get("reset_in") or 0)
+        hours = max(1, (reset_in + 3599) // 3600) if reset_in else 24
+        free_note = t("daily_limit_no_price", lang, service=service_name(service, lang),
+                      used=daily["used"], limit=daily["limit"], hours=hours)
     await state.set_state(Creation.confirm)
     text = t("confirm_order", lang, service=service_name(service, lang), topic=topic,
-             author=author, param=param, price=price,
-             free_note=t("free_label", lang) if free_mode else f"💳 {price} so'm")
+             author=author, param=param, price=price, free_note=free_note)
              
     if is_cb:
         await msg.edit_text(text, reply_markup=confirm_kb(lang))
@@ -941,32 +952,26 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
     topic = data.get("topic", "")
     options = data.get("options", {})
     author = data.get("ref_author") or data.get("author", "")
-    price = data.get("slide_price", await db.get_price(service)) if service == "slide" else await db.get_price(service)
-    free_mode = (await db.get_setting("free_mode", "1")) == "1" or price == 0
-
-    # Admin qo'ygan yaratish limiti: tugagan bo'lsa hech narsa yaratilmaydi va
-    # balans ham yechilmaydi. Blok holati middleware'da to'xtatiladi, lekin bu
-    # yerda ham tekshiriladi (eski holat yoki Mini App yo'li uchun).
-    access = await db.user_access(user_id)
-    if access["blocked"]:
-        await msg.answer(t("blocked_user", lang), reply_markup=main_kb(lang))
+    # Bitta joyda hal qilinadi: kunlik bepul limit → narx bo'yicha to'lov →
+    # admin qo'ygan umumiy limit. Limit tugasa hech narsa yaratilmaydi va
+    # balans yechilmaydi.
+    quota = await db.reserve_service(user_id, service)
+    if not quota["ok"]:
+        reason = quota["reason"]
+        if reason == "blocked":
+            await msg.answer(t("blocked_user", lang), reply_markup=main_kb(lang))
+        elif reason == "absolute_limit":
+            await msg.answer(
+                t("gen_limit_reached", lang, used=quota["used"], limit=quota["limit"]),
+                reply_markup=main_kb(lang))
+        else:
+            # Kunlik limit tugadi: narx bo'lsa pulli davom ettirish, balans
+            # yetmasa hisobni to'ldirish taklif qilinadi.
+            await msg.answer(daily_limit_message(quota, service, lang),
+                             reply_markup=balance_kb(lang))
         await state.clear(); await call.answer(); return
-    allowed, access = await db.use_generation(user_id)
-    if not allowed:
-        await msg.answer(
-            t("gen_limit_reached", lang, used=access["used"], limit=access["limit"]),
-            reply_markup=main_kb(lang))
-        await state.clear(); await call.answer(); return
-    
-    u = await db.get_user(user_id)
-    if not free_mode and u:
-        total = u["balance"] + u["bonus_balance"]
-        if total < price:
-            await msg.answer(t("insufficient_balance", lang), reply_markup=main_kb(lang))
-            await state.clear(); await call.answer(); return
-        pay_bonus = min(u["bonus_balance"], price)
-        if pay_bonus: await db.add_bonus_balance(user_id, -pay_bonus)
-        if price - pay_bonus: await db.add_balance(user_id, -(price - pay_bonus))
+    # Bepul limitdan foydalanilgan bo'lsa 0, aks holda yechilgan narx.
+    price = 0 if quota["free"] else quota["price"]
         
     await msg.edit_text(t("generating", lang))
     await call.answer()
@@ -1124,7 +1129,7 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
                 caption += f"\n\n🔍 {str(detail)[:350]}"
         await msg.answer_document(doc, caption=caption, reply_markup=main_kb(lang))
         
-    order_id = await db.add_order(user_id, service, topic, options, 0 if free_mode else price, topic[:100])
+    order_id = await db.add_order(user_id, service, topic, options, price, topic[:100])
     if order_id:
         saved = _persist_file(order_id, doc.data, doc.filename)
         file_url = await _upload_copy(order_id, doc.data, doc.filename)
@@ -1143,8 +1148,18 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
     generation_topic = data.get("generation_topic", topic)
     options = data.get("options", {})
     author = data.get("ref_author") or data.get("author", "")
-    price = await db.get_price(service)
-    free_mode = (await db.get_setting("free_mode", "1")) == "1" or price == 0
+    # Insho rejasi tasdiqlangach haqiqiy yaratish boshlanadi: limit shu yerda
+    # hisobga olinadi (cb_confirm bilan bir xil qoida).
+    quota = await db.reserve_service(user_id, service)
+    if not quota["ok"]:
+        if quota["reason"] == "absolute_limit":
+            await msg.answer(t("gen_limit_reached", lang, used=quota["used"],
+                               limit=quota["limit"]), reply_markup=main_kb(lang))
+        else:
+            await msg.answer(daily_limit_message(quota, service, lang),
+                             reply_markup=balance_kb(lang))
+        await state.clear(); await call.answer(); return
+    price = 0 if quota["free"] else quota["price"]
     await msg.edit_text(t("generating", lang))
     await call.answer()
     safe_topic = "".join(c for c in topic[:25] if c.isalnum() or c in " _-").strip() or "document"
@@ -1191,7 +1206,7 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
         if detail:
             caption += f"\n\n🔍 {str(detail)[:350]}"
     await msg.answer_document(doc, caption=caption, reply_markup=main_kb(lang))
-    order_id = await db.add_order(user_id, service, topic, options, 0 if free_mode else price, topic[:100])
+    order_id = await db.add_order(user_id, service, topic, options, price, topic[:100])
     if order_id:
         saved = _persist_file(order_id, doc.data, doc.filename)
         file_url = await _upload_copy(order_id, doc.data, doc.filename)

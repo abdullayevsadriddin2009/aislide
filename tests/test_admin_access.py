@@ -152,5 +152,148 @@ class AccessRuntimeTests(unittest.TestCase):
         event.answer.assert_not_awaited()
 
 
+class DailyLimitTests(unittest.TestCase):
+    """Kunlik bepul limit: 3 ta bepul, keyin pulli, 24 soatda yangilanish."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._path = db.DB_PATH
+        self._conn = db._db
+        db.DB_PATH = os.path.join(self.tmp.name, "daily.db")
+        db._db = None
+        db._GEN_READY.clear()
+
+    def tearDown(self):
+        if db._db is not None:
+            try:
+                asyncio.run(db._db.close())
+            except Exception:
+                pass
+        db._db = self._conn
+        db.DB_PATH = self._path
+        db._GEN_READY.clear()
+        self.tmp.cleanup()
+
+    def _user(self, uid=7, balance=0):
+        async def run():
+            await db.ensure_user(uid, username="u", first_name="U")
+            if balance:
+                await db.add_balance(uid, balance)
+        asyncio.run(run())
+
+    def test_three_free_creations_then_limit(self):
+        self._user()
+
+        async def run():
+            return [await db.reserve_service(7, "referat") for _ in range(4)]
+
+        results = asyncio.run(run())
+        self.assertTrue(all(r["ok"] and r["free"] for r in results[:3]))
+        self.assertEqual([r["daily_used"] for r in results[:3]], [1, 2, 3])
+        self.assertFalse(results[3]["ok"])
+        self.assertEqual(results[3]["reason"], "daily_limit")
+        self.assertEqual(results[3]["daily_limit"], 3)
+
+    def test_every_service_has_its_own_daily_quota(self):
+        self._user()
+
+        async def run():
+            for _ in range(3):
+                await db.reserve_service(7, "referat")
+            essay = await db.reserve_service(7, "referat")
+            slide = await db.reserve_service(7, "slide")
+            check = await db.reserve_service(7, "check")
+            return essay, slide, check
+
+        essay, slide, check = asyncio.run(run())
+        self.assertFalse(essay["ok"])
+        self.assertTrue(slide["ok"] and slide["free"])
+        self.assertTrue(check["ok"] and check["free"])
+
+    def test_quota_renews_after_24_hours(self):
+        self._user()
+        start = 1_800_000_000
+
+        async def use_all():
+            for _ in range(3):
+                await db.reserve_service(7, "kurs")
+            return await db.reserve_service(7, "kurs")
+
+        with patch("database.time.time", return_value=start):
+            blocked = asyncio.run(use_all())
+        self.assertFalse(blocked["ok"])
+        self.assertGreater(blocked["reset_in"], 0)
+        with patch("database.time.time", return_value=start + db.DAILY_WINDOW + 1):
+            renewed = asyncio.run(db.reserve_service(7, "kurs"))
+        self.assertTrue(renewed["ok"])
+        self.assertEqual(renewed["daily_used"], 1)
+
+    def test_paid_continuation_charges_the_admin_price(self):
+        self._user(balance=9000)
+        asyncio.run(db.set_price("referat", 5000))
+
+        async def run():
+            for _ in range(3):
+                await db.reserve_service(7, "referat")
+            return await db.reserve_service(7, "referat")
+
+        paid = asyncio.run(run())
+        self.assertTrue(paid["ok"])
+        self.assertFalse(paid["free"])
+        self.assertEqual(paid["price"], 5000)
+        self.assertEqual(asyncio.run(db.get_user(7))["balance"], 4000)
+
+    def test_no_money_means_no_generation(self):
+        self._user()
+        asyncio.run(db.set_price("referat", 5000))
+
+        async def run():
+            for _ in range(3):
+                await db.reserve_service(7, "referat")
+            return await db.reserve_service(7, "referat")
+
+        denied = asyncio.run(run())
+        self.assertFalse(denied["ok"])
+        self.assertEqual(denied["reason"], "balance")
+        self.assertEqual(denied["price"], 5000)
+
+    def test_admin_can_change_the_daily_limit(self):
+        self._user()
+        self.assertEqual(asyncio.run(db.set_daily_limit(1)), 1)
+
+        async def run():
+            first = await db.reserve_service(7, "maqola")
+            second = await db.reserve_service(7, "maqola")
+            return first, second
+
+        first, second = asyncio.run(run())
+        self.assertTrue(first["ok"])
+        self.assertFalse(second["ok"])
+        asyncio.run(db.set_daily_limit(0))
+        self.assertEqual(asyncio.run(db.daily_status(7, "maqola"))["remaining"], 0)
+        self.assertFalse(asyncio.run(db.reserve_service(7, "maqola"))["ok"])
+
+    def test_admin_reset_restores_the_free_quota(self):
+        self._user()
+
+        async def run():
+            for _ in range(3):
+                await db.reserve_service(7, "diplom")
+            return await db.reserve_service(7, "diplom")
+
+        self.assertFalse(asyncio.run(run())["ok"])
+        asyncio.run(db.reset_daily_usage(7))
+        self.assertTrue(asyncio.run(db.reserve_service(7, "diplom"))["ok"])
+
+    def test_limit_message_is_ready_in_all_languages(self):
+        from texts import daily_limit_message
+        quota = {"daily_used": 3, "daily_limit": 3, "reset_in": 3 * 3600,
+                 "price": 5000, "balance": 1000, "reason": "balance"}
+        for lang in ("uz", "ru", "en", "tr", "de", "fr"):
+            text = daily_limit_message(quota, "referat", lang)
+            self.assertNotIn("{", text, lang)
+            self.assertTrue(text.strip(), lang)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

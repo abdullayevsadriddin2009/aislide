@@ -35,6 +35,18 @@ SERVICES = {
                  "name_tr": "Tez özeti", "name_de": "Thesen", "name_fr": "Résumé / Thèses"},
 }
 
+# Esse tekshirish — material yaratish emas, tahlil xizmati. Kunlik bepul limit
+# va narx hisobida u ham alohida xizmat sifatida qatnashadi.
+CHECK_SERVICE = {
+    "emoji": "🔍", "price": 0,
+    "name_uz": "Esse tekshirish", "name_ru": "Проверка эссе", "name_en": "Essay check",
+    "name_tr": "Deneme kontrolü", "name_de": "Essay-Prüfung", "name_fr": "Vérification d'essai",
+}
+
+# Narx va kunlik limit hisoblanadigan barcha xizmatlar (10 ta yaratish + tekshirish).
+PRICED_SERVICES = dict(SERVICES)
+PRICED_SERVICES["check"] = CHECK_SERVICE
+
 ALL_LANGS = ("uz", "ru", "en", "tr", "de", "fr")
 
 SLIDE_COUNT_OPTIONS = (10, 15, 20)
@@ -75,7 +87,7 @@ def document_pages(service, options):
 
 def service_name(code, lang="uz"):
     """Xizmat nomini tanlangan tilda qaytaradi (6 til, fallback: en → uz)."""
-    s = SERVICES.get(code, {})
+    s = PRICED_SERVICES.get(code, {})
     lang = str(lang).lower()
     for k in (f"name_{lang}", "name_en", "name_uz", "name_ru"):
         if s.get(k):

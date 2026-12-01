@@ -40,6 +40,7 @@ class Admin(StatesGroup):
     user_lookup = State()
     balance_adjust = State()
     user_limit = State()
+    daily_limit = State()   # Kunlik bepul limit (barcha foydalanuvchilar uchun)
     set_price = State()
     set_ref_bonus = State()
     payment_info = State()

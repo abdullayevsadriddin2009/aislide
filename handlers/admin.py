@@ -10,7 +10,7 @@ from texts import t, btn_all  # btn_all qo'shildi (barcha tillardagi tugma matnl
 from states import Admin
 from keyboards import (admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb,
                        channel_sub_kb, admin_user_kb)
-from services import SERVICES, service_name
+from services import SERVICES, PRICED_SERVICES, service_name
 
 router = Router()
 
@@ -75,6 +75,37 @@ async def cmd_testapi(message: Message):
     except Exception:
         await message.answer(text)
 
+# ===== Kunlik bepul limit =====
+# Bu handler boshqa matn handlerlaridan OLDIN ro'yxatga olinadi: aks holda
+# foydalanuvchi kartochkasida summa kutilayotgan payt tugma matni summa deb
+# o'qilib qolardi va bo'lim ochilmasdi.
+@router.message(F.from_user.id == config.ADMIN_ID, F.text.contains("🎚"))
+async def adm_daily_limit(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id): return
+    lang = await _admin_lang()
+    limit = await db.get_daily_limit()
+    await state.set_state(Admin.daily_limit)
+    await message.answer(t("adm_daily_limit_current", lang, limit=limit))
+
+
+@router.message(Admin.daily_limit)
+async def adm_daily_limit_save(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id): return
+    lang = await _admin_lang()
+    raw = str(message.text or "").strip()
+    try:
+        value = int(raw)
+    except Exception:
+        await message.answer(t("adm_daily_limit_invalid", lang))
+        return
+    if value < 0:
+        await message.answer(t("adm_daily_limit_invalid", lang))
+        return
+    limit = await db.set_daily_limit(value)
+    await state.clear()
+    await message.answer(t("adm_daily_limit_saved", lang, limit=limit),
+                         reply_markup=admin_kb(lang))
+
 # ===== Statistika =====
 @router.message(F.from_user.id == config.ADMIN_ID, F.text.contains("📊") | F.text.contains("Statistika") | F.text.contains("Статистика") | F.text.contains("Statistics"))
 async def adm_stats(message: Message):
@@ -86,7 +117,8 @@ async def adm_stats(message: Message):
     checks = await db.pending_check_count()
     ref_bonus = await db.get_referral_bonus()
     prices = await db.get_all_prices()
-    plines = "\n".join(f'  {SERVICES[c]["emoji"]} {service_name(c, lang)}: {p} so\'m' for c, p in prices.items())
+    plines = "\n".join(f'  {PRICED_SERVICES.get(c, {}).get("emoji", "")} {service_name(c, lang)}: {p} so\'m'
+                       for c, p in prices.items())
     await message.answer(
         t("adm_stats", lang, users=users, balance=total_bal, orders=orders,
           checks=checks, ref_bonus=ref_bonus, price_lines=plines))
@@ -197,20 +229,22 @@ async def adm_user_info(message: Message, state: FSMContext):
     await state.update_data(uid=uid)
     await state.set_state(Admin.balance_adjust)
     await message.answer(
-        _user_card(uid, u, refs, orders, access, lang),
+        await _user_card(uid, u, refs, orders, access, lang),
         reply_markup=admin_user_kb(uid, blocked=bool(access["blocked"]), lang=lang))
 
 
-def _user_card(uid, user_row, refs, orders, access, lang):
-    """Foydalanuvchi kartochkasi: balans, blok holati va yaratish limiti."""
+async def _user_card(uid, user_row, refs, orders, access, lang):
+    """Foydalanuvchi kartochkasi: balans, blok, limit va kunlik foydalanish."""
     limit = access.get("limit", -1)
     limit_text = t("adm_unlimited", lang) if limit < 0 else str(limit)
     status = t("adm_status_blocked", lang) if access.get("blocked") else t("adm_status_active", lang)
+    daily = await db.daily_summary(uid)
     return t("adm_user_info", lang, uid=uid, balance=user_row["balance"],
              bonus=user_row["bonus_balance"], refs=refs, orders=orders,
              status_line=t("adm_status_line", lang, status=status),
              limit_line=t("adm_limit_line", lang, limit=limit_text,
-                          used=access.get("used", 0)))
+                          used=access.get("used", 0)) + "\n" +
+                        t("adm_daily_line", lang, used=daily["used"], limit=daily["limit"]))
 
 
 async def _refresh_user_card(event, uid, lang, answer=None):
@@ -222,7 +256,7 @@ async def _refresh_user_card(event, uid, lang, answer=None):
     orders = await db.order_count(uid)
     access = await db.user_access(uid)
     markup = admin_user_kb(uid, blocked=bool(access["blocked"]), lang=lang)
-    text = _user_card(uid, u, refs, orders, access, lang)
+    text = await _user_card(uid, u, refs, orders, access, lang)
     message = getattr(event, "message", None) or event
     try:
         await message.answer(text, reply_markup=markup)
@@ -271,6 +305,23 @@ async def adm_user_limit_clear_cb(call: CallbackQuery, state: FSMContext):
     await db.set_gen_limit(uid, -1)
     await _refresh_user_card(call, uid, lang)
     await call.answer(t("adm_limit_cleared", lang))
+
+
+@router.callback_query(F.data.startswith("admdayreset:"))
+async def adm_user_daily_reset_cb(call: CallbackQuery, state: FSMContext):
+    """Foydalanuvchining kunlik bepul limitini qo'lda yangilash."""
+    if not is_admin(call.from_user.id):
+        await call.answer(t("not_admin", await _lang_safe(call.from_user.id)))
+        return
+    lang = await _admin_lang()
+    try:
+        uid = int(call.data.split(":")[1])
+    except Exception:
+        await call.answer(t("adm_lookup_failed", lang))
+        return
+    limit = await db.reset_daily_usage(uid)
+    await _refresh_user_card(call, uid, lang)
+    await call.answer(t("adm_daily_reset_ok", lang, limit=limit))
 
 
 @router.callback_query(F.data.startswith("admlim:"))
@@ -343,7 +394,8 @@ async def adm_prices(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id): return
     lang = await _admin_lang()
     prices = await db.get_all_prices()
-    lines = "\n".join(f'{SERVICES[c]["emoji"]} {service_name(c, lang)}: <b>{p}</b>' for c, p in prices.items())
+    lines = "\n".join(f'{PRICED_SERVICES.get(c, {}).get("emoji", "")} {service_name(c, lang)}: <b>{p}</b>'
+                       for c, p in prices.items())
     await message.answer(t("adm_prices_current", lang, lines=lines), reply_markup=price_kb(lang))
 
 @router.callback_query(F.data.startswith("setprice:"))
@@ -353,7 +405,7 @@ async def adm_set_price_cb(call: CallbackQuery, state: FSMContext):
         await call.answer(t("not_admin", lang)); return
     lang = await _admin_lang()
     code = call.data.split(":")[1]
-    s = SERVICES.get(code, {})
+    s = PRICED_SERVICES.get(code, {})
     cur = await db.get_price(code)
     await state.update_data(price_code=code)
     await state.set_state(Admin.set_price)

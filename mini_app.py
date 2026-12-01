@@ -111,6 +111,150 @@ def _release_generation(tg_id):
         pass
 
 
+# =====================  Kunlik bepul limit  =====================
+DAILY_WINDOW = 24 * 3600
+
+
+def _daily_limit():
+    try:
+        return max(0, int(_setting("daily_free_limit", str(config.DAILY_FREE_LIMIT))))
+    except (TypeError, ValueError):
+        return max(0, int(config.DAILY_FREE_LIMIT))
+
+
+def _daily_status(tg_id, service):
+    """Bitta xizmat uchun 24 soatlik oyna: limit / ishlatilgan / yangilanish."""
+    limit = _daily_limit()
+    now = int(time.time())
+    state = {"limit": limit, "used": 0, "remaining": limit, "reset_in": 0}
+    if limit <= 0:
+        state["remaining"] = 0
+        return state
+    try:
+        with _db() as con:
+            row = con.execute(
+                "SELECT COALESCE(used,0) u, COALESCE(window_start,0) w"
+                " FROM daily_usage WHERE user_id=? AND service=?",
+                (int(tg_id), str(service))).fetchone()
+    except Exception:
+        return state
+    if not row:
+        return state
+    start = int(row["w"] or 0)
+    used = int(row["u"] or 0)
+    if not start or now - start >= DAILY_WINDOW:
+        return state
+    state.update({"used": used, "remaining": max(0, limit - used),
+                  "reset_in": max(0, start + DAILY_WINDOW - now)})
+    return state
+
+
+def _reserve_service(tg_id, service):
+    """Bepul limit → narx bo'yicha to'lov → admin limiti tartibida hisoblaydi."""
+    uid = int(tg_id)
+    result = {"ok": False, "free": False, "price": 0, "reason": "",
+              "daily_used": 0, "daily_limit": _daily_limit(),
+              "reset_in": 0, "balance": 0}
+    try:
+        with _db() as con:
+            row = con.execute(
+                "SELECT COALESCE(blocked,0) b, COALESCE(gen_limit,-1) l,"
+                " COALESCE(gen_used,0) u,"
+                " COALESCE(balance,0)+COALESCE(bonus_balance,0) bal"
+                " FROM users WHERE telegram_id=?", (uid,)).fetchone()
+    except Exception:
+        # Eski baza (blok/limit ustunlari yo'q) yoki o'qish xatosi: ilgari ham
+        # xizmat to'xtatilmasdi, shuning uchun cheklovsiz davom etamiz.
+        result.update({"ok": True, "free": True, "daily_used": 1})
+        return result
+    if row is None:
+        result["reason"] = "blocked"
+        return result
+    balance = int(row["bal"] or 0)
+    result["balance"] = balance
+    if int(row["b"] or 0):
+        result["reason"] = "blocked"
+        return result
+    limit = int(row["l"] if row["l"] is not None else -1)
+    used = int(row["u"] or 0)
+    if limit >= 0 and used >= limit:
+        result["reason"] = "absolute_limit"
+        return result
+
+    daily = _daily_status(uid, service)
+    result.update({"daily_used": daily["used"], "daily_limit": daily["limit"],
+                   "reset_in": daily["reset_in"]})
+    if daily["remaining"] > 0:
+        now = int(time.time())
+        use = daily["used"]
+        try:
+            with _db() as con:
+                r = con.execute(
+                    "SELECT COALESCE(used,0) u, COALESCE(window_start,0) w"
+                    " FROM daily_usage WHERE user_id=? AND service=?",
+                    (uid, str(service))).fetchone()
+                use, start = 0, now
+                if r:
+                    w0 = int(r["w"] or 0)
+                    if w0 and now - w0 < DAILY_WINDOW:
+                        use, start = int(r["u"] or 0), w0
+                con.execute(
+                    "INSERT INTO daily_usage(user_id,service,used,window_start)"
+                    " VALUES(?,?,?,?) ON CONFLICT(user_id,service) DO UPDATE SET"
+                    " used=excluded.used, window_start=excluded.window_start",
+                    (uid, str(service), use + 1, start))
+                con.execute("UPDATE users SET gen_used=COALESCE(gen_used,0)+1"
+                            " WHERE telegram_id=?", (uid,))
+                con.commit()
+        except Exception:
+            # Eski baza yoki yozish xatosi xizmatni to'xtatmaydi.
+            pass
+        result.update({"ok": True, "free": True, "daily_used": use + 1})
+        return result
+
+    price = _price(service)
+    result["price"] = price
+    if price <= 0:
+        result["reason"] = "daily_limit"
+        return result
+    if balance < price:
+        result["reason"] = "balance"
+        return result
+    with _db() as con:
+        u = con.execute(
+            "SELECT COALESCE(bonus_balance,0) bb, COALESCE(balance,0) b"
+            " FROM users WHERE telegram_id=?", (uid,)).fetchone()
+        if not u or int(u["bb"] or 0) + int(u["b"] or 0) < price:
+            result["reason"] = "balance"
+            return result
+        pay_bonus = min(int(u["bb"] or 0), price)
+        con.execute(
+            "UPDATE users SET bonus_balance=COALESCE(bonus_balance,0)-?,"
+            " balance=COALESCE(balance,0)-? WHERE telegram_id=?",
+            (pay_bonus, price - pay_bonus, uid))
+        con.execute("UPDATE users SET gen_used=COALESCE(gen_used,0)+1"
+                    " WHERE telegram_id=?", (uid,))
+        con.commit()
+    result.update({"ok": True, "free": False, "balance": max(0, balance - price)})
+    return result
+
+
+def _refund_service(tg_id, service, price=0):
+    """Ish boshlanmay qolsa kunlik birlik va to'lov qaytariladi."""
+    try:
+        with _db() as con:
+            con.execute(
+                "UPDATE daily_usage SET used=MAX(0, COALESCE(used,0)-1)"
+                " WHERE user_id=? AND service=?", (int(tg_id), str(service)))
+            if price:
+                con.execute("UPDATE users SET balance=COALESCE(balance,0)+?"
+                            " WHERE telegram_id=?", (int(price), int(tg_id)))
+            con.commit()
+    except Exception:
+        pass
+    _release_generation(tg_id)
+
+
 def _price(service):
     default = int(SERVICES.get(service, {}).get("price", 0) or 0)
     try:
@@ -927,14 +1071,29 @@ def api_generate():
         "design_key": str(data.get("design_key") or "").strip()[:40],
         "extra": extra,
     }
-    if not _use_generation(uid):
-        fresh = _user_access(uid)
-        return jsonify({"ok": False, "error": "limit",
-                        "message": f"Yaratish limiti tugadi ({fresh['used']}/{fresh['limit']}). "
-                                   "Admin bilan bog‘laning."}), 429
+    # Kunlik bepul limit tugasa pulli bo'ladi; balans yetmasa to'ldirish taklif
+    # qilinadi. Limit hisobi faqat ish haqiqatan boshlanganda saqlanadi.
+    quota = _reserve_service(uid, service)
+    if not quota["ok"]:
+        reason = quota["reason"]
+        if reason == "blocked":
+            return jsonify({"ok": False, "error": "blocked",
+                            "message": "Hisobingiz bloklangan. Admin bilan bog‘laning."}), 403
+        if reason == "absolute_limit":
+            return jsonify({"ok": False, "error": "limit",
+                            "message": "Yaratish limiti tugadi. Admin bilan bog‘laning."}), 429
+        if reason == "balance":
+            return jsonify({"ok": False, "error": "balance", "topup": True,
+                            "price": quota["price"],
+                            "message": "Bugungi bepul limit tugadi. Balans yetarli emas — "
+                                       "hisobni to‘ldiring."}), 402
+        return jsonify({"ok": False, "error": "limit", "topup": True,
+                        "price": quota["price"],
+                        "message": "Bugungi bepul limit tugadi. Narx belgilanmagan — "
+                                   "admin bilan bog‘laning."}), 429
     job_id = _start_job(uid, payload)
     if not job_id:
-        _release_generation(uid)
+        _refund_service(uid, service, 0 if quota["free"] else quota["price"])
         return jsonify({"ok": False, "error": "busy",
                         "message": "Bir vaqtda ko‘pi bilan 3 ta ish yaratish mumkin."}), 429
     return jsonify({"ok": True, "job": job_id})

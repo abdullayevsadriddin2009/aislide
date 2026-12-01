@@ -65,6 +65,11 @@ WEBAPP_URL = (os.getenv("WEBAPP_URL", "").strip()
 # Chat input yonidagi menyu tugmasining matni (Telegram cheklovi: 64 belgi).
 MINI_APP_TEXT = (os.getenv("MINI_APP_TEXT", "").strip() or "Ilova")[:64]
 
+# ===== Kunlik bepul limit =====
+# Har bir foydalanuvchi har bir xizmatdan kuniga shuncha marta bepul yaratadi.
+# Limit tugasa narx bo'yicha balansdan yechiladi. 24 soatdan keyin yangilanadi.
+DAILY_FREE_LIMIT = int(os.getenv("DAILY_FREE_LIMIT", "3"))
+
 # ===== To'lov =====
 FREE_MODE = os.getenv("FREE_MODE", "1") == "1"
 DEFAULT_PAYMENT_INFO = os.getenv("DEFAULT_PAYMENT_INFO", "Humo: 9860 0000 0000 0000")

@@ -14,7 +14,8 @@ from keyboards import _paint
 from keyboards import (main_kb, mini_app_kb, bot_lang_kb, balance_kb, check_review_kb,
                        services_all_kb, chat_kb, chat_labels)
 from states import TopUp, Chat, Creation, Admin
-from services import SERVICES, SUBSCRIPTION_PLANS, service_name, ALL_LANGS
+from services import (SERVICES, PRICED_SERVICES, SUBSCRIPTION_PLANS,
+                      service_name, ALL_LANGS)
 
 router = Router()
 
@@ -220,7 +221,8 @@ async def cmd_price(message: Message):
         await _sub_message(message.bot, message, lang); return
     lang = await _lang(message.from_user.id)
     prices = await db.get_all_prices()
-    lines = [f'{SERVICES[c]["emoji"]} {service_name(c, lang)} — {p} so\'m' for c, p in prices.items()]
+    lines = [f'{PRICED_SERVICES.get(c, {}).get("emoji", "")} {service_name(c, lang)} — {p} so\'m'
+             for c, p in prices.items()]
     await message.answer(t("prices", lang, price_list="\n".join(lines)))
 
 @router.message(Command("balance"))

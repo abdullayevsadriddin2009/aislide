@@ -17,10 +17,10 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 import database as db
 import essay_checker
-from keyboards import _paint
+from keyboards import _paint, balance_kb
 from chat_format import split_text
 from states import Check
-from texts import t
+from texts import t, daily_limit_message
 
 router = Router()
 
@@ -330,6 +330,15 @@ async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
                             pages=None):
     data = await state.get_data()
     topic = str(data.get("check_topic") or "")
+    # Esse tekshirish ham xizmat: kunlik bepul limit tugasa pulli bo'ladi.
+    # Albom sahifalari qayta tekshirilganda limit ikkinchi marta olinmaydi.
+    if not data.get("check_quota"):
+        quota = await db.reserve_service(message.from_user.id, "check")
+        if not quota["ok"]:
+            await message.answer(daily_limit_message(quota, "check", lang),
+                                 reply_markup=balance_kb(lang))
+            return
+        await state.update_data(check_quota=True)
     if waiting is None:
         waiting = await message.answer(t("check_waiting", lang))
     print(f"[check] matn: {essay_checker.word_count(text)} so'z (rasm={from_image})", flush=True)
