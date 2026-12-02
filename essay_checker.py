@@ -451,6 +451,11 @@ def detect_sections(text, loose=False):
 _QUOTE_STRIP_RE = re.compile(r"[^0-9a-z\u00c0-\u024f\u0400-\u04ff]+")
 _APOSTROPHE_MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bb": "'",
                                  "\u02bc": "'", "`": "'", "\u00b4": "'"})
+# Qo'lyozmada «oʻ» harfi ko'pincha «õ» ko'rinishida chiqadi (OCR ham shunday
+# o'qiydi). «bõlgan» → «bo'lgan» — bu imlo xatosi emas, shuning uchun
+# taqqoslashda bunday belgi oddiy harfga keltiriladi.
+_OCR_LETTER_FOLD = str.maketrans({"\u00f5": "o", "\u014d": "o", "\u00f3": "o",
+                                  "\u00f2": "o"})
 
 
 def _flat_text(value):
@@ -463,6 +468,14 @@ def _quote_in_text(quote, text):
     if len(needle) < 3:
         return True
     return needle in _flat_text(text)
+
+
+def _is_copied_review(review, text):
+    """Taqriz o'rniga essening o'zidan ko'chirilgan parcha kelganmi."""
+    flat = _flat_text(review)
+    if len(flat) < 60:
+        return False
+    return flat in _flat_text(text)
 
 
 # Model xato turini turlicha yozadi: «qo'shimcha», «leksika», «punktuatsiya».
@@ -1114,7 +1127,8 @@ def _apostrophe_only_change(quote, fix):
     model ularga apostrof qo'shib «xato» deb ko'rsatgan bo'lsa, matn aslida
     to'g'ri va bu yozuv hisobotga ham, ballga ham kirmasligi kerak.
     """
-    left, right = _letters_only(quote), _letters_only(fix)
+    left = _letters_only(quote).translate(_OCR_LETTER_FOLD)
+    right = _letters_only(fix).translate(_OCR_LETTER_FOLD)
     return bool(left) and left == right and str(quote or "") != str(fix or "")
 
 
@@ -1819,7 +1833,10 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
                 notes[key] = ""
         total = sum(scores.values())
     # Rasmiy mezon: imlo, tinish, qo'shimcha va so'z qo'llash bandlari xatolar
-    # SONI bo'yicha baholanadi, modelning taxminiy bahosi bilan emas.
+    # SONI bo'yicha baholanadi, modelning taxminiy bahosi bilan emas. Bu blok
+    # model «errors» maydonini umuman yubormaganda ham ishlaydi: aks holda
+    # ro'yxatsiz 0/2 qolib, hisobot «xato yo'q» deb turar va o'z-o'ziga zid
+    # bo'lardi.
     if (not blocking and isinstance(data.get("errors"), list)
             and sum(scores.values()) > 0):
         # Imlo va tinish to'liq rasmiy jadval bo'yicha. Ro'yxatga tushmagan,
@@ -1859,12 +1876,23 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # yozmasa, bandlarning o'zidan xolis xulosa tuziladi.
     strengths = _clean_list(data.get("strengths"), 3) or _derived_strengths(scores, lang)
     advice = _clean_list(data.get("advice"), 3) or _derived_advice(scores, lang)
+    # Model ba'zan maslahat o'rniga kuchli tomonni takrorlaydi (yoki aksi).
+    # Bir xil gaplar ikki bo'limda turmasin — takrorlari olib tashlanadi.
+    if strengths and advice:
+        seen_strengths = {_flat_text(item) for item in strengths}
+        unique_advice = [item for item in advice
+                         if _flat_text(item) not in seen_strengths]
+        advice = unique_advice or _derived_advice(scores, lang) or advice
     # Taqriz modeldan keladi va bandlar jadvaliga zid bo'lishi mumkin
     # («tuzilma 2/2», lekin «tuzilishi buzilgan»). Hisobot o'z-o'ziga zid
     # ko'rinmasligi uchun taqriz jadval bilan moslashtiriladi.
+    raw_review = data.get("review") or data.get("summary") or ""
+    # Taqriz o'rniga essening o'zidan ko'chirilgan parcha kelishi mumkin —
+    # bunday matn taqriz emas, shuning uchun jadvaldan tuzilgan xulosa olinadi.
+    if _is_copied_review(raw_review, text):
+        raw_review = ""
     review = _consistent_review(
-        data.get("review") or data.get("summary") or "",
-        scores, sections, errors, total, lang, advice)
+        raw_review, scores, sections, errors, total, lang, advice)
 
     return {
         "scores": scores,
