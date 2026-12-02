@@ -1,6 +1,8 @@
 """Esse tekshirishida tasdiqlash qadami: limit faqat tasdiqdan keyin olinadi."""
+import io
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import essay_checker
 from handlers import checker
@@ -103,6 +105,53 @@ class CheckConfirmTest(unittest.IsolatedAsyncioTestCase):
                                         user_id=message.from_user.id)
         self.assertEqual(self.calls, [(message.from_user.id, "check")])
         self.assertTrue(any("Jami" in text for text, _ in waiting.edits))
+
+
+class ImageMessage(FakeMessage):
+    """Rasmli xabar: bot.download() xotiradagi faylni qaytaradi."""
+
+    def __init__(self, data, **kwargs):
+        super().__init__(**kwargs)
+        self.photo = [object()]
+        self.document = None
+        self._data = data
+        self.bot = SimpleNamespace(download=self._download)
+
+    async def _download(self, *_args, **_kwargs):
+        return io.BytesIO(self._data)
+
+
+class TopicFromImageTest(unittest.IsolatedAsyncioTestCase):
+    """Mavzu faqat matn emas, rasm bilan ham qabul qilinadi."""
+
+    async def _run(self, ocr_text):
+        state = FakeState()
+        message = ImageMessage(b"image-bytes")
+        with mock.patch.object(essay_checker, "ocr_image",
+                               new=mock.AsyncMock(return_value=ocr_text)):
+            accepted = await checker._topic_from_image(message, state, "uz")
+        return accepted, state, message
+
+    async def test_short_image_text_becomes_topic(self):
+        topic = "Esse. Oliy ta'lim muassasalariga kirishda test sinovlari adolatlimi?"
+        accepted, state, message = await self._run(topic)
+        self.assertTrue(accepted)
+        self.assertEqual(state.data["check_topic"], topic)
+        body = message.sent[0][0]
+        self.assertIn("Mavzu rasmdan olindi", body)
+        self.assertIn("adolatlimi", body)
+        self.assertIn("Endi ishni yuboring", body)
+
+    async def test_long_image_text_is_the_work_itself(self):
+        accepted, state, _message = await self._run(TEXT * 12)
+        self.assertFalse(accepted)
+        self.assertNotIn("check_topic", state.data)
+
+    async def test_busy_ocr_does_not_blame_the_photo(self):
+        essay_checker.LAST_OCR_REASON = "unavailable"
+        self.assertEqual(checker._unreadable_key(), "check_ocr_busy")
+        essay_checker.LAST_OCR_REASON = "empty"
+        self.assertEqual(checker._unreadable_key(), "check_image_unreadable")
 
 
 if __name__ == "__main__":

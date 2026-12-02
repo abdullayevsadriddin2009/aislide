@@ -756,8 +756,13 @@ def api_check():
                 from_image = True
                 body = asyncio.run(essay_checker.ocr_image(data, lang)) or ""
                 if not body.strip():
+                    # Surat yaroqli bo'lishi mumkin — xizmat javob bermagan bo'lsa,
+                    # «suratni aniqroq oling» deb ayblamaymiz.
+                    key = ("check_ocr_busy"
+                           if essay_checker.LAST_OCR_REASON == "unavailable"
+                           else "check_image_unreadable")
                     return jsonify({"ok": False, "error": "image",
-                                    "message": text_of("check_image_unreadable", lang)}), 400
+                                    "message": text_of(key, lang)}), 400
             else:
                 return jsonify({"ok": False, "error": "format",
                                 "message": text_of("check_unsupported", lang)}), 400

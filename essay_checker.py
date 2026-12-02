@@ -633,6 +633,13 @@ _CONTINUE_PROMPT = (
     "yozing, avval yozilganini takrorlamang va izoh qo'shmang."
 )
 
+# Uzun va qat'iy ko'rsatmali so'rovga model ba'zan bo'sh javob beradi. Oxirgi
+# chora sifatida oddiy, qisqa so'rov yuboriladi: «hammasini yozib ber».
+SIMPLE_OCR_PROMPT = (
+    "Bu rasmda qo'lyozma matn bor. Rasmdagi barcha so'zlarni yuqoridan pastga, "
+    "qator tartibida so'zma-so'z yozib bering. Faqat matnni qaytaring."
+)
+
 
 def prepare_image(data):
     """Rasmni o'qish uchun tayyorlaydi: kattalashtirish, kontrast, JPEG.
@@ -751,7 +758,7 @@ async def _vision_call(row, model, image_data, mime, prompt, total=90):
     base = str(row.get("base_url") or ai_pool.PROVIDER_BASE.get("google", "")).rstrip("/")
     key = str(row.get("api_key") or "")
     if not base or not key:
-        return "", False
+        return "", False, False
     url = f"{base}/models/{model}:generateContent?key={key}"
     parts = [
         {"text": prompt},
@@ -771,9 +778,10 @@ async def _vision_call(row, model, image_data, mime, prompt, total=90):
             print(f"[check] vision xatosi: {type(exc).__name__}: {exc}", flush=True)
             # Javob kelmasa (timeout) modelni qayta-qayta kutib o'tirmaymiz.
             _vision_fail(row, model, 504, f"{type(exc).__name__}: {exc}")
-            return "", False
+            return "", False, False
         if status == 200:
-            return _vision_text(body)
+            text, truncated = _vision_text(body)
+            return text, truncated, True
         # 400 har doim thinkingConfig aybi bo'lmasa ham, sozlamasiz qayta
         # so'rash arzon va ko'p holatda aynan shu sabab bo'ladi.
         if attempt == 0 and status == 400:
@@ -784,8 +792,8 @@ async def _vision_call(row, model, image_data, mime, prompt, total=90):
             continue
         print(f"[check] vision {model}: HTTP {status}: {str(body)[:180]}", flush=True)
         _vision_fail(row, model, status, body)
-        return "", False
-    return "", False
+        return "", False, False
+    return "", False, False
 
 
 def _join_continuation(head, tail):
@@ -808,21 +816,26 @@ def _join_continuation(head, tail):
 
 
 async def _read_full_page(row, model, data, mime, prompt):
-    """Sahifani to'liq o'qiydi; javob uzilsa davomini so'raydi."""
-    text, truncated = await _vision_call(row, model, data, mime, prompt)
+    """Sahifani to'liq o'qiydi; javob uzilsa davomini so'raydi.
+
+    (matn, model javob berdimi) qaytaradi. Ikkinchi qiymat muhim: bo'sh natija
+    «rasmda matn yo'q» degani emas, ko'pincha model javob bermagan bo'ladi.
+    """
+    text, truncated, served = await _vision_call(row, model, data, mime, prompt)
     rounds = 0
     while truncated and text and rounds < 3:
         rounds += 1
-        tail_prompt = (f"{OCR_PROMPT}\n\n{_CONTINUE_PROMPT}\n\n"
+        tail_prompt = (f"{prompt}\n\n{_CONTINUE_PROMPT}\n\n"
                        f"HOZIR YOZILGAN MATNNING OXIRI:\n{text[-1200:]}")
-        extra, truncated = await _vision_call(row, model, data, mime, tail_prompt)
+        extra, truncated, more = await _vision_call(row, model, data, mime, tail_prompt)
+        served = served or more
         if not extra:
             break
         joined = _join_continuation(text, extra)
         if word_count(joined) <= word_count(text):
             break
         text = joined
-    return text
+    return text, served
 
 
 # Ustidan chizilgan (o'chirilgan) bo'lak: OCR uni ~~...~~ ichida belgilaydi.
@@ -833,6 +846,60 @@ def _strip_struck(text):
     """Matndan chizilgan (bekor qilingan) bo'laklarni olib tashlaydi."""
     cleaned = _STRUCK_RE.sub(" ", str(text or ""))
     return re.sub(r"[ \t]+", " ", cleaned).strip()
+
+
+def split_page(data):
+    """Sahifani ustma-ust tushuvchi ikki qismga bo'ladi.
+
+    Uzun daftar sahifasida mayda qo'lyozma butun rasmda o'qilmay qolishi mumkin:
+    yarim sahifada harflar ikki barobar katta ko'rinadi va model ularni aniqroq
+    ajratadi. Faqat OCR muvaffaqiyatsiz bo'lganda ishlatiladi.
+    """
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB")
+            width, height = image.size
+            if height < width * 1.15:
+                return []
+            overlap = max(20, int(height * 0.04))
+            middle = height // 2
+            boxes = ((0, 0, width, middle + overlap),
+                     (0, middle - overlap, width, height))
+            parts = []
+            for box in boxes:
+                buffer = io.BytesIO()
+                image.crop(box).save(buffer, format="JPEG", quality=92, optimize=True)
+                parts.append(buffer.getvalue())
+        return parts
+    except Exception as exc:
+        print(f"[check] sahifani bo'lib bo'lmadi: {type(exc).__name__}: {exc}", flush=True)
+        return []
+
+
+def _join_halves(parts):
+    """Ustma-ust tushuvchi bo'laklarni takrorlamasdan birlashtiradi."""
+    text = ""
+    for part in parts:
+        part = str(part or "").strip()
+        if not part:
+            continue
+        if not text:
+            text = part
+            continue
+        head = text.split()
+        tail = part.split()
+        overlap = 0
+        for size in range(min(60, len(head), len(tail)), 1, -1):
+            if [word.casefold() for word in head[-size:]] == \
+                    [word.casefold() for word in tail[:size]]:
+                overlap = size
+                break
+        if overlap:
+            text = (text + " " + " ".join(tail[overlap:])).strip()
+        else:
+            text = text + "\n" + part
+    return text
 
 
 def _rotate_image(data, angle):
@@ -924,20 +991,16 @@ def _order_models(row, models):
     return ordered
 
 
-async def ocr_image(image_data, lang="uz"):
-    """Rasmdagi matnni to'liq o'qib beradi; Google kaliti bo'lmasa bo'sh satr.
+# Oxirgi OCR natijasining sababi: "" — matn o'qildi, "unavailable" — rasm
+# o'qish xizmati javob bermadi (kalit yo'q, kvota tugagan, model band),
+# "empty" — model javob berdi, lekin rasmda o'qiladigan matn topilmadi.
+# Foydalanuvchiga bu ikkisi boshqacha aytiladi: yaxshi suratga «surat yaroqsiz»
+# deb javob berish uni behuda qayta suratga olishga majbur qilardi.
+LAST_OCR_REASON = ""
 
-    Bir nechta model sinaladi va eng to'liq (eng ko'p so'zli) natija olinadi:
-    qo'lyozmani bitta model faqat qisman o'qib qo'yishi mumkin, o'shanda butun
-    tekshiruv «matn juda qisqa» degan noto'g'ri xulosaga keladi.
-    """
-    if not image_data:
-        return ""
-    cache_key = hashlib.sha1(image_data).hexdigest()
-    cached = _ocr_cache_get(cache_key)
-    if cached:
-        print(f"[check] OCR keshdan: {word_count(cached)} so'z", flush=True)
-        return cached
+
+def _google_rows():
+    """Rasm o'qiy oladigan Google kalitlari."""
     rows = []
     try:
         for item in ai_pool.keys(active_only=True):
@@ -946,13 +1009,47 @@ async def ocr_image(image_data, lang="uz"):
                 rows.append(item)
     except Exception as exc:
         print(f"[check] AI kalitlari olinmadi: {exc}", flush=True)
+    return rows
+
+
+async def _ocr_page(row, model, data, mime, prompt=OCR_PROMPT):
+    """Bitta sahifani o'qiydi: (matn, model javob berdimi)."""
+    async with _gate("ocr", OCR_CONCURRENCY):
+        text, served = await _read_full_page(row, model, data, mime, prompt)
+    return _strip_struck(clean_ocr_text(text)), served
+
+
+async def ocr_image(image_data, lang="uz"):
+    """Rasmdagi matnni to'liq o'qib beradi.
+
+    Bir nechta model sinaladi va eng to'liq (eng ko'p so'zli) natija olinadi:
+    qo'lyozmani bitta model faqat qisman o'qib qo'yishi mumkin, o'shanda butun
+    tekshiruv «matn juda qisqa» degan noto'g'ri xulosaga keladi. Matn umuman
+    o'qilmasa, sahifa yarmi-yarmi qilib qayta o'qiladi va oddiy so'rov bilan
+    yana bir marta uriniladi.
+
+    Natija bo'sh bo'lsa, LAST_OCR_REASON sababni ko'rsatadi.
+    """
+    global LAST_OCR_REASON
+    LAST_OCR_REASON = ""
+    if not image_data:
+        LAST_OCR_REASON = "empty"
         return ""
+    cache_key = hashlib.sha1(image_data).hexdigest()
+    cached = _ocr_cache_get(cache_key)
+    if cached:
+        print(f"[check] OCR keshdan: {word_count(cached)} so'z", flush=True)
+        return cached
+    rows = _google_rows()
     if not rows:
+        LAST_OCR_REASON = "unavailable"
         return ""
     rows = _prefer_last_model(rows)
     data, mime = prepare_image(image_data)
     best = ""
     best_row, best_model = None, ""
+    last_row, last_model = None, ""
+    served_any = False
     # Har bir kalitdagi barcha Google kalitlarini sinaymiz, lekin jami urinish
     # byudjeti cheklangan: bitta sahifa uchun 5-6 ta so'rovdan ko'proq ketmaydi.
     budget = 6
@@ -967,9 +1064,9 @@ async def ocr_image(image_data, lang="uz"):
             if _vision_skipped(row, model):
                 continue
             budget -= 1
-            async with _gate("ocr", OCR_CONCURRENCY):
-                text = await _read_full_page(row, model, data, mime, OCR_PROMPT)
-            text = _strip_struck(clean_ocr_text(text))
+            text, served = await _ocr_page(row, model, data, mime)
+            served_any = served_any or served
+            last_row, last_model = row, model
             if word_count(text) > word_count(best):
                 best = text
                 best_row, best_model = row, model
@@ -990,17 +1087,46 @@ async def ocr_image(image_data, lang="uz"):
             rotated = _rotate_image(data, angle)
             if not rotated:
                 break
-            async with _gate("ocr", OCR_CONCURRENCY):
-                text = await _read_full_page(best_row, best_model, rotated,
-                                             "image/jpeg", OCR_PROMPT)
-            text = _strip_struck(clean_ocr_text(text))
+            text, served = await _ocr_page(best_row, best_model, rotated, "image/jpeg")
+            served_any = served_any or served
             if word_count(text) > word_count(best):
                 best = text
                 print(f"[check] OCR {angle}° burilgan rasmda yaxshiroq: "
                       f"{word_count(best)} so'z", flush=True)
             if word_count(best) >= OCR_ENOUGH_WORDS:
                 break
+    # Sahifa butun holda o'qilmadi: yarim sahifalarda harflar kattaroq ko'rinadi.
+    # Qo'lyozma uchun bu eng samarali zaxira yo'l.
+    target_row = best_row or last_row
+    target_model = best_model or last_model
+    if target_row and word_count(best) < MIN_OCR_WORDS:
+        halves = split_page(data)
+        if halves:
+            parts = []
+            for half in halves:
+                text, served = await _ocr_page(target_row, target_model, half, "image/jpeg")
+                served_any = served_any or served
+                if text.strip():
+                    parts.append(text)
+            joined = _join_halves(parts)
+            if word_count(joined) > word_count(best):
+                best = joined
+                print(f"[check] OCR yarim sahifalarda yaxshiroq: "
+                      f"{word_count(best)} so'z", flush=True)
+    # Uzun va qat'iy so'rovga ba'zi modellar bo'sh javob beradi: oddiy so'rov
+    # bilan yana bir marta urinamiz (javob bergan model bo'lsa — o'sha bilan).
+    if target_row and word_count(best) < MIN_OCR_WORDS and \
+            not _vision_skipped(target_row, target_model):
+        text, served = await _ocr_page(target_row, target_model, data, mime,
+                                       SIMPLE_OCR_PROMPT)
+        served_any = served_any or served
+        if word_count(text) > word_count(best):
+            best = text
+            print(f"[check] OCR oddiy so'rovda yaxshiroq: {word_count(best)} so'z",
+                  flush=True)
     _ocr_cache_put(cache_key, best)
+    if not str(best or "").strip():
+        LAST_OCR_REASON = "empty" if served_any else "unavailable"
     return best
 
 

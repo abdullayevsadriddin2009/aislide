@@ -9,7 +9,9 @@ tahlil qilinadi.
 """
 import asyncio
 import hashlib
+import re
 import time
+from html import escape
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -48,6 +50,10 @@ _PAGES = {}
 # ish. Matn shu yerda turadi: tugma bosilguncha kunlik limit sarflanmaydi.
 _PENDING_TTL = 900
 _PENDING = {}
+# Mavzu qadamida kelgan rasm shu hajmdan qisqa bo'lsa — unda mavzu (topshiriq)
+# yozilgan: u mavzu sifatida olinadi. Uzunroq matn — ishning o'zi.
+_TOPIC_IMAGE_WORDS = 60
+_TOPIC_IMAGE_CHARS = 400
 
 
 async def _lang(user_id):
@@ -151,6 +157,18 @@ async def cb_check_no_topic(call: CallbackQuery, state: FSMContext):
     except Exception:
         await call.message.answer(t("check_essay_prompt", lang))
     await call.answer()
+
+
+def _unreadable_key(default="check_image_unreadable"):
+    """Rasm o'qilmaganda qaysi xabar ko'rsatiladi.
+
+    Rasm o'qish xizmati javob bermagan bo'lsa, «surat yaroqsiz» deyish noto'g'ri:
+    foydalanuvchi yaxshi suratni bekorga qayta olardi. Shunda «xizmat band,
+    qayta yuboring» deyiladi va suratning o'zi saqlanib qoladi.
+    """
+    if essay_checker.LAST_OCR_REASON == "unavailable":
+        return "check_ocr_busy"
+    return default or "check_image_unreadable"
 
 
 async def _download(message: Message):
@@ -265,19 +283,27 @@ async def _flush_album(chat_id, token):
     async def read_page(data):
         async with semaphore:
             try:
-                return await essay_checker.ocr_image(data, lang)
+                text = await essay_checker.ocr_image(data, lang)
+                # Sababni shu yerda o'qiymiz: keyingi sahifa uni o'zgartirib qo'yadi.
+                return text, essay_checker.LAST_OCR_REASON
             except Exception as exc:
                 print(f"[check] sahifa o'qilmadi: {type(exc).__name__}: {exc}", flush=True)
-                return ""
+                return "", "unavailable"
 
     pages = await asyncio.gather(*(read_page(data) for data in images))
-    text = "\n\n".join(page.strip() for page in pages if page and page.strip())
+    text = "\n\n".join(page.strip() for page, _reason in pages
+                        if page and page.strip())
     print(f"[check] albom: {len(images)} sahifa, {essay_checker.word_count(text)} so'z", flush=True)
     if not text.strip():
+        # Sahifalar yaxshi bo'lishi mumkin, faqat rasm o'qish xizmati javob
+        # bermagan: «suratni aniqroq oling» deb ayblash noto'g'ri bo'lardi.
+        reasons = [reason for _page, reason in pages]
+        key = ("check_ocr_busy" if reasons and all(reason == "unavailable" for reason in reasons)
+               else "check_image_unreadable")
         try:
-            await waiting.edit_text(t("check_image_unreadable", lang))
+            await waiting.edit_text(t(key, lang), reply_markup=_retry_kb(lang))
         except Exception:
-            await message.answer(t("check_image_unreadable", lang))
+            await message.answer(t(key, lang), reply_markup=_retry_kb(lang))
         # Keyingi varaq kelganda oldingi (o'qilgan) sahifalar bilan birlashsin.
         _remember_pages(message.chat.id, images, waiting)
         return
@@ -287,6 +313,29 @@ async def _flush_album(chat_id, token):
                             cache_key=cache_key)
 
 
+async def _topic_from_image(message, state, lang):
+    """Mavzu qadamida kelgan rasm: qisqa yozuv bo'lsa — mavzu sifatida olinadi.
+
+    O'quvchi topshiriq varaqasini yoki mavzuni yozib suratga oladi. Rasmda qisqa
+    yozuv bo'lsa, u mavzu sifatida saqlanadi va bot ishni so'raydi; uzun matn
+    bo'lsa (ishning o'zi) — False qaytaradi va oddiy tekshiruv boshlanadi.
+    """
+    try:
+        data = await _download(message)
+        text = await essay_checker.ocr_image(data, lang)
+    except Exception as exc:
+        print(f"[check] mavzu rasmi o'qilmadi: {type(exc).__name__}: {exc}", flush=True)
+        return False
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text or len(text) > _TOPIC_IMAGE_CHARS or \
+            essay_checker.word_count(text) > _TOPIC_IMAGE_WORDS:
+        return False
+    await state.update_data(check_topic=text[:300])
+    await state.set_state(Check.essay)
+    await message.answer(t("check_topic_image_ok", lang, topic=escape(text[:300])))
+    return True
+
+
 @router.message(Check.topic)
 async def topic_received(message: Message, state: FSMContext):
     """Mavzuni qabul qiladi; fayl/rasm kelsa — mavzusiz tekshirishga o'tadi."""
@@ -294,6 +343,11 @@ async def topic_received(message: Message, state: FSMContext):
     if await _redirect_menu(message, state):
         return
     if message.document or message.photo:
+        # Mavzu rasm ko'rinishida ham qabul qilinadi: topshiriq varaqasi yoki
+        # mavzu yozilgan daftar surati. Rasmda ishning o'zi bo'lsa (uzun matn) —
+        # mavzusiz tekshirish davom etadi.
+        if _is_image(message) and await _topic_from_image(message, state, lang):
+            return
         await state.update_data(check_topic="")
         await state.set_state(Check.essay)
         if _is_image(message):
@@ -343,10 +397,12 @@ async def _run_check(message: Message, state: FSMContext, lang):
         await message.answer(t("check_error", lang), reply_markup=_retry_kb(lang))
         return
     if error_key and not text.strip():
-        await message.answer(t(error_key, lang))
+        key = _unreadable_key(error_key)
+        await message.answer(t(key, lang), reply_markup=_retry_kb(lang))
         return
     if not text.strip():
-        await message.answer(t("check_image_unreadable"), reply_markup=_retry_kb(lang))
+        key = _unreadable_key()
+        await message.answer(t(key, lang), reply_markup=_retry_kb(lang))
         return
     if len(text.strip()) < 60:
         await message.answer(t("check_empty", lang))

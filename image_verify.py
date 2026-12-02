@@ -236,7 +236,7 @@ async def verify(path, topic, label="", lang="uz", timeout=25):
                 except Exception:
                     pass
                 try:
-                    text, _ = await essay_checker._vision_call(
+                    text, _, _served = await essay_checker._vision_call(
                         row, model, data, "image/jpeg", question, total=timeout)
                 except Exception as exc:
                     print(f"[image_verify] {model}: {type(exc).__name__}", flush=True)

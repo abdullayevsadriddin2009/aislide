@@ -68,7 +68,7 @@ class VerifyCallTests(unittest.TestCase):
 
     def test_model_answer_becomes_the_verdict_and_is_cached(self):
         row = {"name": "Google", "base_url": "", "api_key": "k", "provider": "google"}
-        answer = AsyncMock(return_value=('{"match": "no", "what": "street"}', False))
+        answer = AsyncMock(return_value=('{"match": "no", "what": "street"}', False, True))
         with patch.object(image_verify, "_google_rows", return_value=[row]), \
                 patch.object(image_verify, "_models_for", new=AsyncMock(return_value=["gemini-2.5-flash"])), \
                 patch("essay_checker._vision_call", new=answer):

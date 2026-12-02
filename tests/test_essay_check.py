@@ -548,7 +548,7 @@ class EssayCheckerTest(unittest.TestCase):
 
         async def fake_read(row, model, data, mime, prompt):
             seen.append(data)
-            return "Qisqa matn" if len(seen) == 1 else long_text
+            return ("Qisqa matn", True) if len(seen) == 1 else (long_text, True)
 
         row = {"name": "g", "provider": "google", "api_key": "k",
                "base_url": "https://generativelanguage.googleapis.com/v1beta",
@@ -564,6 +564,25 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("ekologiya", text)
         self.assertEqual(len(seen), 2)
         self.assertNotEqual(seen[0], seen[1])
+
+    def test_unavailable_vision_is_not_called_unreadable_photo(self):
+        """Rasm o'qish kaliti bo'lmasa, sabab «xizmat javob bermadi» bo'ladi."""
+        with mock.patch.object(ec.ai_pool, "keys", return_value=[]):
+            text = asyncio.run(ec.ocr_image(b"no-key-image"))
+        self.assertEqual(text, "")
+        self.assertEqual(ec.LAST_OCR_REASON, "unavailable")
+
+    def test_tall_handwriting_page_is_split_into_halves(self):
+        """Uzun daftar sahifasi ikki yarimga bo'lib o'qiladi, takror qo'shilmaydi."""
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.new("RGB", (800, 1600), "white").save(buffer, format="JPEG")
+        self.assertEqual(len(ec.split_page(buffer.getvalue())), 2)
+        self.assertEqual(ec.split_page(b"not-an-image"), [])
+        self.assertEqual(ec._join_halves(["bir ikki uch to'rt", "ikki uch to'rt besh"]),
+                         "bir ikki uch to'rt besh")
+        self.assertEqual(ec._join_halves(["bir ikki", "uch to'rt"]),
+                         "bir ikki\nuch to'rt")
 
     def test_ocr_line_breaks_are_joined(self):
         raw = "Yangi Oʻzbe-\nkiston nashri, maʼlumot-\nlariga ko'ra"
