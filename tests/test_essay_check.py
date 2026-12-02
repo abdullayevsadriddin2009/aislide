@@ -546,7 +546,7 @@ class EssayCheckerTest(unittest.TestCase):
         long_text = " ".join(["ekologiya muhim masala"] * 40)
         seen = []
 
-        async def fake_read(row, model, data, mime, prompt):
+        async def fake_read(row, model, data, mime, prompt, kind="google", alternates=()):
             seen.append(data)
             return ("Qisqa matn", True) if len(seen) == 1 else (long_text, True)
 
@@ -564,6 +564,67 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("ekologiya", text)
         self.assertEqual(len(seen), 2)
         self.assertNotEqual(seen[0], seen[1])
+
+    def test_ocr_uses_groq_vision_when_google_is_blocked(self):
+        """Google hudud cheklovi bilan yopilgan bo'lsa, Groq vision o'qiydi."""
+        from PIL import Image
+        google = {"name": "g", "provider": "google", "api_key": "k1",
+                  "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                  "models": "gemini-2.5-flash"}
+        groq = {"name": "groq", "provider": "groq", "api_key": "k2",
+                "base_url": "https://api.groq.com/openai/v1",
+                "models": "qwen/qwen3.8-27b, allam-2-7b"}
+        buffer = io.BytesIO()
+        Image.new("RGB", (400, 500), "white").save(buffer, format="JPEG")
+        long_text = " ".join(["ekologiya muhim masala"] * 40)
+
+        async def google_fail(*_args, **_kwargs):
+            return "", False, False
+
+        async def chat_ok(*_args, **_kwargs):
+            return long_text, False, True
+
+        ec._VISION_SKIP.clear()
+        with mock.patch.object(ec.ai_pool, "keys", return_value=[google, groq]), \
+                mock.patch.object(ec, "_live_vision_models",
+                                  mock.AsyncMock(return_value=[])), \
+                mock.patch.object(ec, "prepare_image",
+                                  return_value=(buffer.getvalue(), "image/jpeg")), \
+                mock.patch.object(ec, "_vision_call", google_fail), \
+                mock.patch.object(ec, "_chat_vision_call", chat_ok):
+            text = asyncio.run(ec.ocr_image(b"groq-vision-" +
+                                            bytes(str(time.time()), "ascii")))
+        ec._VISION_SKIP.clear()
+        self.assertIn("ekologiya", text)
+
+    def test_continuation_switches_model_when_limit_is_hit(self):
+        """Model limitga ursa, sahifaning davomi boshqa modelda o'qiladi."""
+        head = "birinchi qism matni " * 12
+        tail = "davomi boshqa modelda " * 10
+        row_a = {"name": "a", "provider": "google", "api_key": "k1",
+                 "base_url": "", "models": ""}
+        row_b = {"name": "b", "provider": "groq", "api_key": "k2",
+                 "base_url": "", "models": ""}
+        calls = []
+
+        async def fake_call(row, model, kind, data, mime, prompt, total=90):
+            calls.append(row["name"])
+            if prompt == ec.OCR_PROMPT:
+                return head, True, True
+            if row["name"] == "a":
+                return "", False, False      # model limitga uchradi
+            return tail, False, True
+
+        ec._VISION_SKIP.clear()
+        with mock.patch.object(ec, "_page_call", fake_call):
+            text, served = asyncio.run(ec._read_full_page(
+                row_a, "m1", b"img", "image/jpeg", ec.OCR_PROMPT,
+                alternates=[(row_b, "m2", "chat")]))
+        ec._VISION_SKIP.clear()
+        self.assertIn("birinchi", text)
+        self.assertIn("davomi", text)
+        self.assertTrue(served)
+        self.assertEqual(calls, ["a", "a", "b"])
 
     def test_unavailable_vision_is_not_called_unreadable_photo(self):
         """Rasm o'qish kaliti bo'lmasa, sabab «xizmat javob bermadi» bo'ladi."""

@@ -131,6 +131,24 @@ VISION_MODELS = ("gemini-2.5-flash", "gemini-flash-lite-latest",
                  "gemini-3-flash-preview", "gemini-3.5-flash-lite",
                  "gemini-2.0-flash")
 
+# Google kaliti bu serverdan ishlamasa (masalan, «User location is not
+# supported» yoki kvota tugagan), qo'lyozma boshqa provayderdagi vision model
+# bilan o'qiladi. Bu modellar OpenAI-mos `/chat/completions` orqali rasm qabul
+# qiladi, shuning uchun bitta so'rov formati yetarli.
+CHAT_VISION_MODELS = {
+    "groq": ("qwen/qwen3.8-27b",
+             "meta-llama/llama-4-scout-17b-16e-instruct",
+             "meta-llama/llama-4-maverick-17b-128e-instruct"),
+    "cloudflare": ("@cf/meta/llama-3.2-11b-vision-instruct",
+                   "@cf/llava-hf/llava-1.5-7b-hf"),
+    "mistral": ("pixtral-12b-2409", "pixtral-large-latest"),
+    "openrouter": ("google/gemini-2.5-flash", "qwen/qwen2.5-vl-72b-instruct"),
+    "huggingface": ("Qwen/Qwen2.5-VL-7B-Instruct",),
+    "openai": ("gpt-4o-mini",),
+}
+# Bir sahifa uchun jami urinish byudjeti (barcha provayderlar bo'yicha).
+OCR_BUDGET = 8
+
 _LABELS = {
     "uz": {
         "title": "📝 Esse tekshiruvi — Milliy sertifikat mezoni",
@@ -731,7 +749,12 @@ def _vision_skipped(row, model):
 
 def _vision_fail(row, model, status, body):
     low = str(body or "").lower()
-    if status == 429:
+    if "location is not supported" in low:
+        # Kalit hudud cheklovi bilan yopilgan: qayta urinish foydasiz.
+        seconds, reason = 6 * 3600, "hudud cheklangan (location not supported)"
+    elif status == 402 or "insufficient balance" in low:
+        seconds, reason = 6 * 3600, "balans tugagan"
+    elif status == 429:
         minute = ("perminute" in low or "per minute" in low or "per_minute" in low)
         seconds = 90 if minute else (1800 if ("quota" in low or "billing" in low) else 90)
         reason = "bepul kvota tugagan" if seconds > 100 else "so'rov limiti"
@@ -796,6 +819,90 @@ async def _vision_call(row, model, image_data, mime, prompt, total=90):
     return "", False, False
 
 
+def _chat_image(data, mime):
+    """Chat-vision uchun rasmni data URI'ga aylantiradi (katta rasm kichraytiriladi).
+
+    Groq base64 so'rovni 4 MB bilan cheklaydi, tayyorlangan 2600 px JPEG esa
+    undan katta bo'lishi mumkin — shuning uchun katta rasm 1600 px ga keltiriladi.
+    """
+    if len(data) > 2 * 1024 * 1024:
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as source:
+                image = source.convert("RGB")
+                longest = max(image.size)
+                if longest > 1600:
+                    ratio = 1600 / float(longest)
+                    image = image.resize((max(1, int(image.width * ratio)),
+                                          max(1, int(image.height * ratio))),
+                                         Image.LANCZOS)
+                buffer = io.BytesIO()
+                image.save(buffer, format="JPEG", quality=85, optimize=True)
+                data = buffer.getvalue()
+        except Exception:
+            pass
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+async def _chat_vision_call(row, model, image_data, mime, prompt, total=120):
+    """OpenAI-mos provayder orqali rasmni o'qiydi (Groq, Cloudflare, Mistral...).
+
+    Qaytaradi: (matn, tugallanmaganmi, javob keldimi) — `_vision_call` bilan
+    bir xil shartnoma, shunda davomiy o'qish mantiqi ikkalasida ham ishlaydi.
+    """
+    provider = str(row.get("provider") or "")
+    base = str(row.get("base_url") or
+               ai_pool.PROVIDER_BASE.get(provider, "")).rstrip("/")
+    key = str(row.get("api_key") or "")
+    if not base or not key:
+        return "", False, False
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": VISION_MAX_TOKENS,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url",
+                 "image_url": {"url": _chat_image(image_data, mime)}},
+            ],
+        }],
+    }
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total)) as session:
+            async with session.post(f"{base}/chat/completions", json=payload,
+                                    headers={"Authorization": f"Bearer {key}"}) as resp:
+                status, body = resp.status, await resp.text()
+    except Exception as exc:
+        print(f"[check] vision xatosi: {type(exc).__name__}: {exc}", flush=True)
+        _vision_fail(row, model, 504, f"{type(exc).__name__}: {exc}")
+        return "", False, False
+    if status != 200:
+        print(f"[check] vision {model}: HTTP {status}: {str(body)[:180]}", flush=True)
+        _vision_fail(row, model, status, body)
+        return "", False, False
+    try:
+        data = json.loads(body)
+    except Exception:
+        return "", False, True
+    choice = (data.get("choices") or [{}])[0]
+    content = (choice.get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = "".join(str(part.get("text") or "") for part in content
+                          if isinstance(part, dict))
+    text = str(content or "").strip()
+    truncated = str(choice.get("finish_reason") or "").lower() == "length"
+    return text, truncated, True
+
+
+async def _page_call(row, model, kind, data, mime, prompt, total=90):
+    """Sahifa so'rovini provayder turiga qarab yuboradi."""
+    if kind == "chat":
+        return await _chat_vision_call(row, model, data, mime, prompt)
+    return await _vision_call(row, model, data, mime, prompt, total=total)
+
+
 def _join_continuation(head, tail):
     """Davomiy javobni bosh matnga qo'shadi, takrorlangan joyni kesib tashlaydi."""
     head = str(head or "").rstrip()
@@ -815,27 +922,71 @@ def _join_continuation(head, tail):
     return (head + "\n" + tail).strip()
 
 
-async def _read_full_page(row, model, data, mime, prompt):
+async def _read_full_page(row, model, data, mime, prompt, kind="google",
+                          alternates=()):
     """Sahifani to'liq o'qiydi; javob uzilsa davomini so'raydi.
 
-    (matn, model javob berdimi) qaytaradi. Ikkinchi qiymat muhim: bo'sh natija
-    «rasmda matn yo'q» degani emas, ko'pincha model javob bermagan bo'ladi.
+    Model limitga ursa (429/kvota/balans) yoki javob bermay qolsa, o'qish shu
+    yerda to'xtamaydi: qolgan davom `alternates` dagi boshqa modelga topshiriladi
+    va allaqachon o'qilgan matn saqlanib qoladi.
+
+    (matn, biror model javob berdimi) qaytaradi. Ikkinchi qiymat muhim: bo'sh
+    natija «rasmda matn yo'q» degani emas, ko'pincha model javob bermagan.
     """
-    text, truncated, served = await _vision_call(row, model, data, mime, prompt)
+    backup = [(alt_row, alt_model, alt_kind)
+              for alt_row, alt_model, alt_kind in alternates
+              if not _vision_skipped(alt_row, alt_model)]
+    text, truncated, served = await _page_call(row, model, kind, data, mime, prompt)
+    served_any = served
+    if not served:
+        # Birinchi so'rov ham o'tmadi: sahifani navbatdagi model o'qiydi.
+        for alt_row, alt_model, alt_kind in backup:
+            alt_text, truncated, served = await _page_call(
+                alt_row, alt_model, alt_kind, data, mime, prompt)
+            if not served:
+                continue
+            served_any = True
+            if word_count(alt_text) > word_count(text):
+                text = alt_text
+            row, model, kind = alt_row, alt_model, alt_kind
+            break
     rounds = 0
     while truncated and text and rounds < 3:
         rounds += 1
         tail_prompt = (f"{prompt}\n\n{_CONTINUE_PROMPT}\n\n"
                        f"HOZIR YOZILGAN MATNNING OXIRI:\n{text[-1200:]}")
-        extra, truncated, more = await _vision_call(row, model, data, mime, tail_prompt)
-        served = served or more
-        if not extra:
+        extra, truncated, more = await _page_call(row, model, kind, data, mime,
+                                                  tail_prompt)
+        served_any = served_any or more
+        if more and extra:
+            joined = _join_continuation(text, extra)
+            if word_count(joined) <= word_count(text):
+                break
+            text = joined
+            continue
+        # Joriy model davom eta olmadi (limit, kvota, balans): davomi boshqa
+        # modelda o'qiladi — matnning o'qilgan qismi yo'qolmaydi.
+        switched = False
+        for alt_row, alt_model, alt_kind in backup:
+            if (alt_row, alt_model, alt_kind) == (row, model, kind):
+                continue
+            if _vision_skipped(alt_row, alt_model):
+                continue
+            extra, truncated, more = await _page_call(
+                alt_row, alt_model, alt_kind, data, mime, tail_prompt)
+            served_any = served_any or more
+            if more and extra:
+                joined = _join_continuation(text, extra)
+                if word_count(joined) > word_count(text):
+                    print(f"[check] OCR davomi {alt_model} ga o'tdi: "
+                          f"{word_count(joined)} so'z", flush=True)
+                    text = joined
+                    row, model, kind = alt_row, alt_model, alt_kind
+                    switched = True
+                    break
+        if not switched:
             break
-        joined = _join_continuation(text, extra)
-        if word_count(joined) <= word_count(text):
-            break
-        text = joined
-    return text, served
+    return text, served_any
 
 
 # Ustidan chizilgan (o'chirilgan) bo'lak: OCR uni ~~...~~ ichida belgilaydi.
@@ -999,23 +1150,60 @@ def _order_models(row, models):
 LAST_OCR_REASON = ""
 
 
-def _google_rows():
-    """Rasm o'qiy oladigan Google kalitlari."""
-    rows = []
+def _vision_rows():
+    """Rasm o'qiy oladigan faol kalitlar: Google birinchi, keyin boshqalar.
+
+    Google qo'lyozmani eng yaxshi o'qiydi, lekin kalit hudud cheklovi (HTTP 400
+    «User location is not supported») yoki kvota sababli ishlamasligi mumkin.
+    Shunda Groq/Cloudflare kabi vision modellari ishlatiladi — aks holda bitta
+    kalitning cheklovi butun esse tekshiruvini to'xtatardi.
+    """
+    google, other = [], []
     try:
         for item in ai_pool.keys(active_only=True):
-            if str(item["provider"] or "") == "google" or \
-                    "generativelanguage" in str(item["base_url"] or ""):
-                rows.append(item)
+            provider = str(item.get("provider") or "")
+            base = str(item.get("base_url") or "")
+            if provider == "google" or "generativelanguage" in base:
+                google.append(item)
+            elif provider in CHAT_VISION_MODELS:
+                other.append(item)
     except Exception as exc:
         print(f"[check] AI kalitlari olinmadi: {exc}", flush=True)
-    return rows
+    return _prefer_last_model(google) + other
 
 
-async def _ocr_page(row, model, data, mime, prompt=OCR_PROMPT):
+async def _ocr_candidates(rows):
+    """Sinash tartibi: (kalit, model, tur) ro'yxati."""
+    pairs = []
+    for row in rows:
+        provider = str(row.get("provider") or "")
+        configured = [m.strip() for m in str(row.get("models") or "").split(",")
+                      if m.strip()]
+        if provider == "google" or "generativelanguage" in str(row.get("base_url") or ""):
+            models = configured
+            live = await _live_vision_models(row)
+            if live:
+                models = live
+            for model in _order_models(row, models):
+                pairs.append((row, model, "google"))
+            continue
+        wanted = CHAT_VISION_MODELS.get(provider) or ()
+        if not wanted:
+            continue
+        # Kalitda ko'rsatilgan modellar ichidan faqat rasm ko'radiganlari;
+        # ko'rsatilmagan bo'lsa — provayderning ma'lum vision modellari.
+        models = [model for model in configured if model in wanted] or list(wanted)
+        for model in models:
+            pairs.append((row, model, "chat"))
+    return pairs
+
+
+async def _ocr_page(row, model, data, mime, prompt=OCR_PROMPT, kind="google",
+                    alternates=()):
     """Bitta sahifani o'qiydi: (matn, model javob berdimi)."""
     async with _gate("ocr", OCR_CONCURRENCY):
-        text, served = await _read_full_page(row, model, data, mime, prompt)
+        text, served = await _read_full_page(row, model, data, mime, prompt,
+                                             kind=kind, alternates=alternates)
     return _strip_struck(clean_ocr_text(text)), served
 
 
@@ -1040,44 +1228,42 @@ async def ocr_image(image_data, lang="uz"):
     if cached:
         print(f"[check] OCR keshdan: {word_count(cached)} so'z", flush=True)
         return cached
-    rows = _google_rows()
+    rows = _vision_rows()
     if not rows:
         LAST_OCR_REASON = "unavailable"
         return ""
-    rows = _prefer_last_model(rows)
     data, mime = prepare_image(image_data)
+    pairs = await _ocr_candidates(rows)
+    if not pairs:
+        LAST_OCR_REASON = "unavailable"
+        return ""
     best = ""
-    best_row, best_model = None, ""
-    last_row, last_model = None, ""
+    best_row, best_model, best_kind = None, "", "google"
+    last_row, last_model, last_kind = None, "", "google"
     served_any = False
-    # Har bir kalitdagi barcha Google kalitlarini sinaymiz, lekin jami urinish
-    # byudjeti cheklangan: bitta sahifa uchun 5-6 ta so'rovdan ko'proq ketmaydi.
-    budget = 6
-    for row in rows[:3]:
-        models = [m.strip() for m in str(row["models"] or "").split(",") if m.strip()]
-        live = await _live_vision_models(row)
-        if live:
-            models = live
-        for model in _order_models(row, models):
-            if budget <= 0:
-                break
-            if _vision_skipped(row, model):
-                continue
-            budget -= 1
-            text, served = await _ocr_page(row, model, data, mime)
-            served_any = served_any or served
-            last_row, last_model = row, model
-            if word_count(text) > word_count(best):
-                best = text
-                best_row, best_model = row, model
-                if word_count(best) >= MIN_OCR_WORDS:
-                    _VISION_LAST["key"] = str(row.get("name") or "")
-                    _VISION_LAST["model"] = model
-            if word_count(best) >= OCR_ENOUGH_WORDS:
-                _ocr_cache_put(cache_key, best)
-                return best
+    # Jami urinish byudjeti cheklangan: bitta sahifa uchun 8 ta so'rovdan
+    # ko'proq ketmaydi, aks holda bepul kvotalar bir vaqtda tugaydi.
+    budget = OCR_BUDGET
+    for index, (row, model, kind) in enumerate(pairs):
         if budget <= 0 or word_count(best) >= OCR_ENOUGH_WORDS:
             break
+        if _vision_skipped(row, model):
+            continue
+        budget -= 1
+        # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
+        text, served = await _ocr_page(row, model, data, mime, kind=kind,
+                                       alternates=pairs[index + 1:index + 3])
+        served_any = served_any or served
+        last_row, last_model, last_kind = row, model, kind
+        if word_count(text) > word_count(best):
+            best = text
+            best_row, best_model, best_kind = row, model, kind
+            if word_count(best) >= MIN_OCR_WORDS and kind == "google":
+                _VISION_LAST["key"] = str(row.get("name") or "")
+                _VISION_LAST["model"] = model
+    if word_count(best) >= OCR_ENOUGH_WORDS:
+        _ocr_cache_put(cache_key, best)
+        return best
     # Sahifa yon yotgan yoki teskari bo'lsa, model matnni deyarli o'qimaydi.
     # Shunda ishlagan model bilan rasmni burab qayta o'qiymiz.
     if best_row and word_count(best) < MIN_OCR_WORDS:
@@ -1087,7 +1273,8 @@ async def ocr_image(image_data, lang="uz"):
             rotated = _rotate_image(data, angle)
             if not rotated:
                 break
-            text, served = await _ocr_page(best_row, best_model, rotated, "image/jpeg")
+            text, served = await _ocr_page(best_row, best_model, rotated,
+                                           "image/jpeg", kind=best_kind)
             served_any = served_any or served
             if word_count(text) > word_count(best):
                 best = text
@@ -1099,12 +1286,14 @@ async def ocr_image(image_data, lang="uz"):
     # Qo'lyozma uchun bu eng samarali zaxira yo'l.
     target_row = best_row or last_row
     target_model = best_model or last_model
+    target_kind = best_kind if best_row else last_kind
     if target_row and word_count(best) < MIN_OCR_WORDS:
         halves = split_page(data)
         if halves:
             parts = []
             for half in halves:
-                text, served = await _ocr_page(target_row, target_model, half, "image/jpeg")
+                text, served = await _ocr_page(target_row, target_model, half,
+                                               "image/jpeg", kind=target_kind)
                 served_any = served_any or served
                 if text.strip():
                     parts.append(text)
@@ -1118,7 +1307,7 @@ async def ocr_image(image_data, lang="uz"):
     if target_row and word_count(best) < MIN_OCR_WORDS and \
             not _vision_skipped(target_row, target_model):
         text, served = await _ocr_page(target_row, target_model, data, mime,
-                                       SIMPLE_OCR_PROMPT)
+                                       SIMPLE_OCR_PROMPT, kind=target_kind)
         served_any = served_any or served
         if word_count(text) > word_count(best):
             best = text
