@@ -183,14 +183,36 @@ async def main():
                 web_app=WebAppInfo(url=config.WEBAPP_URL + "/app"),
             ))
             await bot.set_my_commands([
-                BotCommand(command="start", description="Boshlash"),
-                BotCommand(command="app", description="📱 Ilova (Mini App)"),
-                BotCommand(command="price", description="Narxlar"),
-                BotCommand(command="balance", description="Balans"),
-                BotCommand(command="buy", description="Balansni to'ldirish"),
-                BotCommand(command="referral", description="Taklif qilish"),
-                BotCommand(command="help", description="Yordam"),
+                BotCommand(command="start", description="Boshlash — asosiy menyu"),
+                BotCommand(command="app", description="📱 Mini App — barcha xizmatlar"),
+                BotCommand(command="chat", description="💬 AI Chat — savol-javob"),
+                BotCommand(command="price", description="💲 Narxlar va bepul limit"),
+                BotCommand(command="balance", description="💰 Balans holati"),
+                BotCommand(command="buy", description="💳 Balansni to'ldirish"),
+                BotCommand(command="referral", description="🎁 Referal — do'st taklif qilish"),
+                BotCommand(command="help", description="❓ Yordam — qanday ishlaydi"),
             ])
+            # Bot tavsifi (BotFather'dagi «About» va «Description») shu yerdan
+            # yangilanadi — qo'lda yozish shart emas.
+            try:
+                from texts import t as _t
+                limit = await db.get_daily_limit()
+                await bot.set_my_short_description(
+                    short_description=_t("bot_short_description", "uz", limit=limit))
+                await bot.set_my_description(
+                    description=_t("bot_description", "uz", limit=limit))
+                try:
+                    await bot.set_my_short_description(
+                        short_description=_t("bot_short_description", "ru", limit=limit),
+                        language_code="ru")
+                    await bot.set_my_description(
+                        description=_t("bot_description", "ru", limit=limit),
+                        language_code="ru")
+                except Exception as ru_exc:
+                    log.warning("Rus tilidagi tavsif o'rnatilmadi: %s", ru_exc)
+                log.info("Bot tavsifi yangilandi (uz/ru).")
+            except Exception as desc_exc:
+                log.warning("Bot tavsifi o'rnatilmadi: %s", desc_exc)
             log.info("Mini App menyu tugmasi o'rnatildi: %s/app", config.WEBAPP_URL)
         except Exception as e:
             log.warning("Mini App menyu tugmasi o'rnatilmadi: %s", e)

@@ -29,7 +29,7 @@ async def cmd_mini_app(message: Message):
         await message.answer("Mini App manzili sozlanmagan (WEBAPP_URL).")
         return
     await message.answer(
-        "📱 <b>Mini App</b>\n\nHujjat va taqdimotlarni bot ichidagi qulay ilovada yaratishingiz mumkin.",
+        t("mini_app_info", lang, limit=await db.get_daily_limit()),
         reply_markup=kb)
 
 LANGS = ("uz", "ru", "en", "tr", "de", "fr")
@@ -209,7 +209,8 @@ async def cmd_help(message: Message):
         lang = await _lang(message.from_user.id)
         await _sub_message(message.bot, message, lang); return
     lang = await _lang(message.from_user.id)
-    await message.answer(t("help_text", lang, support=config.SUPPORT_CHAT, admin=config.ADMIN_USERNAME))
+    await message.answer(t("help_text", lang, support=config.SUPPORT_CHAT,
+                           admin=config.ADMIN_USERNAME, limit=await db.get_daily_limit()))
 
 @router.message(Command("reset"))
 async def cmd_reset(message: Message, state: FSMContext):
