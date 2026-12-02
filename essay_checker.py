@@ -21,6 +21,7 @@ o'qiladi. Hisobotda har bir band bo'yicha ball, aniq xatolar va taqriz qaytadi.
 """
 import asyncio
 import base64
+import copy
 import difflib
 import hashlib
 import io
@@ -53,6 +54,31 @@ ANALYZE_CONCURRENCY = 4
 OCR_ENOUGH_WORDS = 100     # shu hajmdan keyin boshqa modelni sinash shart emas
 VISION_MAX_TOKENS = 8192
 SCALE_MAX = 75             # rasmiy: 24 ballik natija 75 ballik shkalaga o'tkaziladi
+# Bir xil ish qayta yuborilganda ball 6-7 punktga o'zgarib ketmasligi uchun
+# natija manba (fayl/rasm) bo'yicha eslab qolinadi. Kalit faqat chaqiruvchi
+# tomondan beriladi — matnli so'rovlarda kesh ishlatilmaydi.
+REPORT_CACHE_TTL = 12 * 3600
+REPORT_CACHE_MAX = 500
+_REPORT_CACHE = {}
+
+
+def _cache_get(key):
+    item = _REPORT_CACHE.get(key)
+    if not item:
+        return None
+    if time.time() - float(item[0]) > REPORT_CACHE_TTL:
+        _REPORT_CACHE.pop(key, None)
+        return None
+    return copy.deepcopy(item[1])
+
+
+def _cache_put(key, report):
+    if len(_REPORT_CACHE) >= REPORT_CACHE_MAX:
+        # Eng eski yozuvlar tashlanadi: kesh cheksiz o'smasin.
+        oldest = sorted(_REPORT_CACHE.items(), key=lambda pair: pair[1][0])
+        for old_key, _ in oldest[:max(1, REPORT_CACHE_MAX // 10)]:
+            _REPORT_CACHE.pop(old_key, None)
+    _REPORT_CACHE[key] = (time.time(), copy.deepcopy(report))
 
 # Rasmiy mezon: 12 band, har biri 0..2. Kalit — hisobot va JSON uchun.
 CRITERIA = (
@@ -2079,9 +2105,12 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     for attempt in range(2):
         try:
             async with _gate("analyze", ANALYZE_CONCURRENCY):
+                # Har bir urinishda temperatura 0: bir xil matn har xil
+                # baholanmasligi kerak. Ilgari 0,2/0,35 edi va bir xil ish
+                # 50 dan 65 gacha chiqardi.
                 raw = await ai_api._chat_complete(
                     prompt, system=system, max_tokens=4000 if attempt else 3000,
-                    temperature=0.35 if retry else 0.2,
+                    temperature=0.0,
                     frequency_penalty=0.2, presence_penalty=0.0)
         except Exception as exc:
             print(f"[check] tahlil xatosi: {type(exc).__name__}: {exc}", flush=True)
@@ -2286,12 +2315,25 @@ def not_graded(body, lang="uz", topic="", reason="unavailable"):
     }
 
 
-async def analyze_essay(text, lang="uz", topic="", from_image=False):
-    """Esseni 12 band bo'yicha tekshiradi; AI ishlamasa «baholab bo'lmadi». """
+async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=None):
+    """Esseni 12 band bo'yicha tekshiradi; AI ishlamasa «baholab bo'lmadi».
+
+    ``cache_key`` — manba fayl/rasmning barqaror identifikatori. Berilsa,
+    o'sha ish qayta yuborilganda saqlangan natija qaytadi (ball sakramasin).
+    """
     body = str(text or "").strip()
     if len(body) < 40:
         return None
     body = body[:MAX_CHARS]
+    cache_id = ""
+    if cache_key:
+        cache_id = hashlib.sha1(
+            f"{cache_key}|{lang}|{topic}|{int(bool(from_image))}".encode(
+                "utf-8", "ignore")).hexdigest()
+        cached = _cache_get(cache_id)
+        if cached:
+            print("[check] bir xil ish — saqlangan natija qaytarildi", flush=True)
+            return cached
     data = await _request_report(body, topic, lang, from_image=from_image)
     if not data:
         print("[check] AI hisobot bermadi — halol «baholab bo'lmadi» qaytadi", flush=True)
@@ -2336,6 +2378,8 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False):
                                          from_image=from_image)
             if _detail_richness(candidate) > _detail_richness(report):
                 report = candidate
+    if cache_id and report and not report.get("not_graded"):
+        _cache_put(cache_id, report)
     return report
 
 

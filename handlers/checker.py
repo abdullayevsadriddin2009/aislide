@@ -8,6 +8,7 @@ albom tugashini kutib, barcha sahifalar matni birlashtirilib, bitta ish sifatida
 tahlil qilinadi.
 """
 import asyncio
+import hashlib
 import time
 
 from aiogram import F, Router
@@ -19,6 +20,7 @@ import database as db
 import essay_checker
 from keyboards import _paint, balance_kb
 from chat_format import split_text
+from services import service_name
 from states import Check
 from texts import t, daily_limit_message
 
@@ -42,6 +44,10 @@ _ALBUMS = {}
 # kelganda u avvalgi sahifalarga qo'shilib, yakuniy javob yangilanadi.
 _PAGE_SESSION_TTL = 120
 _PAGES = {}
+# Tasdiqlash kartasi ko'rsatilgandan keyin «✅ Tekshirish» bosilishini kutayotgan
+# ish. Matn shu yerda turadi: tugma bosilguncha kunlik limit sarflanmaydi.
+_PENDING_TTL = 900
+_PENDING = {}
 
 
 async def _lang(user_id):
@@ -58,6 +64,13 @@ def _retry_kb(lang):
 def _topic_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=_paint([
         [InlineKeyboardButton(text=t("check_topic_skip", lang), callback_data="check:no_topic")],
+    ]))
+
+
+def _confirm_kb(lang):
+    return InlineKeyboardMarkup(inline_keyboard=_paint([
+        [InlineKeyboardButton(text=t("check_go", lang), callback_data="check:go")],
+        [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="check:cancel")],
     ]))
 
 
@@ -159,26 +172,35 @@ def _is_image(message: Message):
     return bool(name.endswith(_IMAGES))
 
 
+def _file_key(data):
+    """Manba faylning barqaror kaliti: bir xil fayl qayta yuborilsa,
+    ball o'zgarib ketmasligi uchun saqlangan natija ishlatiladi."""
+    return "file:" + hashlib.sha256(data).hexdigest()
+
+
 async def _read_work(message: Message, lang):
-    """Xabardan matn ajratadi. (matn, xatolik_kaliti) qaytaradi."""
+    """Xabardan matn ajratadi. (matn, xatolik_kaliti, kesh_kaliti)."""
     if message.document:
         name = (message.document.file_name or "").lower()
         if name.endswith(_PDF):
-            return "", "check_pdf"
+            return "", "check_pdf", None
         if not name.endswith(_DOCX + _TXT + _IMAGES):
-            return "", "check_unsupported"
+            return "", "check_unsupported", None
         data = await _download(message)
         if name.endswith(_DOCX):
-            return await asyncio.to_thread(essay_checker.extract_docx_text, data), ""
+            return (await asyncio.to_thread(essay_checker.extract_docx_text, data),
+                    "", _file_key(data))
         if name.endswith(_IMAGES):
-            return await essay_checker.ocr_image(data, lang), "check_image_unreadable"
-        return essay_checker.decode_text(data), ""
+            return (await essay_checker.ocr_image(data, lang),
+                    "check_image_unreadable", _file_key(data))
+        return essay_checker.decode_text(data), "", _file_key(data)
     if message.photo:
         data = await _download(message)
-        return await essay_checker.ocr_image(data, lang), "check_image_unreadable"
+        return (await essay_checker.ocr_image(data, lang),
+                "check_image_unreadable", _file_key(data))
     if (message.text or "").strip():
-        return message.text.strip(), ""
-    return "", "check_prompt"
+        return message.text.strip(), "", None
+    return "", "check_prompt", None
 
 
 # ===== Ko'p varaqli qo'lyozma (albom) =====
@@ -259,8 +281,10 @@ async def _flush_album(chat_id, token):
         # Keyingi varaq kelganda oldingi (o'qilgan) sahifalar bilan birlashsin.
         _remember_pages(message.chat.id, images, waiting)
         return
+    cache_key = "album:" + hashlib.sha256(b"".join(images)).hexdigest()
     await _analyze_and_send(message, state, lang, text, from_image=True,
-                            waiting=waiting, keep_state=True, pages=images)
+                            waiting=waiting, keep_state=True, pages=images,
+                            cache_key=cache_key)
 
 
 @router.message(Check.topic)
@@ -300,6 +324,8 @@ async def check_received(message: Message, state: FSMContext):
     # 5-6 varaq albomda yoki ketma-ket alohida kelsa ham bitta ish sifatida
     # tekshiriladi: faqat birinchi sahifa ko'rib qolmasin.
     if _is_image(message):
+        if not _page_session(message.chat.id):
+            await state.update_data(check_quota=False, check_paid=0)
         await _collect_album(message, state, lang)
         return
     await _run_check(message, state, lang)
@@ -307,8 +333,11 @@ async def check_received(message: Message, state: FSMContext):
 
 async def _run_check(message: Message, state: FSMContext, lang):
     from_image = _is_image(message)
+    # Yangi ish: oldingi albomdan qolgan «limit olingan» belgisi qayta
+    # ishlatilmasin — aks holda keyingi tekshiruv bepul o'tib ketardi.
+    await state.update_data(check_quota=False, check_paid=0)
     try:
-        text, error_key = await _read_work(message, lang)
+        text, error_key, cache_key = await _read_work(message, lang)
     except Exception as exc:
         print(f"[check] faylni o'qish xatosi: {type(exc).__name__}: {exc}", flush=True)
         await message.answer(t("check_error", lang), reply_markup=_retry_kb(lang))
@@ -322,18 +351,108 @@ async def _run_check(message: Message, state: FSMContext, lang):
     if len(text.strip()) < 60:
         await message.answer(t("check_empty", lang))
         return
-    await _analyze_and_send(message, state, lang, text, from_image=from_image)
+    await _analyze_and_send(message, state, lang, text, from_image=from_image,
+                            cache_key=cache_key)
+
+
+def _pending(chat_id):
+    """Tasdiqlash kutayotgan ishni oladi (muddati o'tgan bo'lsa — yo'q)."""
+    item = _PENDING.get(chat_id)
+    if not item:
+        return None
+    if time.time() - float(item.get("time") or 0) > _PENDING_TTL:
+        _PENDING.pop(chat_id, None)
+        return None
+    return item
+
+
+async def _ask_confirm(message, state, lang, uid, text, topic, from_image,
+                       waiting, keep_state, pages, cache_key):
+    """Tekshirishdan oldin tasdiqlash: qancha limit sarflanishi ko'rsatiladi.
+
+    Tugma bosilmaguncha kunlik limit ham, balans ham tegilmaydi.
+    """
+    daily = await db.daily_status(uid, "check")
+    price = await db.get_price("check")
+    if daily["remaining"] > 0:
+        note = t("daily_free_note", lang, remaining=daily["remaining"],
+                 limit=daily["limit"])
+    elif price > 0:
+        note = t("daily_paid_note", lang, price=price)
+    else:
+        reset_in = int(daily.get("reset_in") or 0)
+        hours = max(1, (reset_in + 3599) // 3600) if reset_in else 24
+        note = t("daily_limit_no_price", lang, service=service_name("check", lang),
+                 used=daily["used"], limit=daily["limit"], hours=hours)
+    topic_line = t("check_confirm_topic", lang, topic=topic) if topic else ""
+    body = t("check_confirm", lang, words=essay_checker.word_count(text),
+             topic=topic_line, note=note)
+    _PENDING[message.chat.id] = {
+        "text": text, "from_image": from_image, "keep_state": keep_state,
+        "pages": pages, "cache_key": cache_key, "lang": lang,
+        "time": time.time(),
+    }
+    if waiting is not None:
+        try:
+            await waiting.edit_text(body, reply_markup=_confirm_kb(lang))
+            return
+        except Exception:
+            pass
+    await message.answer(body, reply_markup=_confirm_kb(lang))
+
+
+@router.callback_query(F.data == "check:go")
+async def cb_check_go(call: CallbackQuery, state: FSMContext):
+    """Tasdiqlandi: endi limit/to'lov olinadi va tekshiruv boshlanadi."""
+    pending = _pending(call.message.chat.id)
+    if not pending:
+        await call.answer(t("stale_button", await _lang(call.from_user.id)),
+                          show_alert=True)
+        return
+    _PENDING.pop(call.message.chat.id, None)
+    await call.answer()
+    try:
+        await call.message.edit_text(t("check_waiting", pending["lang"]))
+    except Exception:
+        pass
+    await _analyze_and_send(call.message, state, pending["lang"], pending["text"],
+                            from_image=pending["from_image"], waiting=call.message,
+                            keep_state=pending["keep_state"], pages=pending["pages"],
+                            cache_key=pending["cache_key"], confirmed=True,
+                            user_id=call.from_user.id)
+
+
+@router.callback_query(F.data == "check:cancel")
+async def cb_check_cancel(call: CallbackQuery, state: FSMContext):
+    """Bekor qilindi: hech qanday limit yoki to'lov sarflanmaydi."""
+    pending = _pending(call.message.chat.id)
+    _PENDING.pop(call.message.chat.id, None)
+    lang = (pending or {}).get("lang") or await _lang(call.from_user.id)
+    await state.clear()
+    try:
+        await call.message.edit_text(t("check_cancelled", lang))
+    except Exception:
+        pass
+    await call.answer()
 
 
 async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
                             from_image=False, waiting=None, keep_state=False,
-                            pages=None):
+                            pages=None, cache_key=None, confirmed=False,
+                            user_id=None):
+    uid = int(user_id or message.from_user.id)
     data = await state.get_data()
     topic = str(data.get("check_topic") or "")
+    # Tasdiqlash kartasi: foydalanuvchi nechta bepul qolganini ko'radi va
+    # tasdiqlagach limit/to'lov olinadi.
+    if not data.get("check_quota") and not confirmed:
+        await _ask_confirm(message, state, lang, uid, text, topic, from_image,
+                           waiting, keep_state, pages, cache_key)
+        return
     # Esse tekshirish ham xizmat: kunlik bepul limit tugasa pulli bo'ladi.
     # Albom sahifalari qayta tekshirilganda limit ikkinchi marta olinmaydi.
     if not data.get("check_quota"):
-        quota = await db.reserve_service(message.from_user.id, "check")
+        quota = await db.reserve_service(uid, "check")
         if not quota["ok"]:
             await message.answer(daily_limit_message(quota, "check", lang),
                                  reply_markup=balance_kb(lang))
@@ -344,7 +463,8 @@ async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
         waiting = await message.answer(t("check_waiting", lang))
     print(f"[check] matn: {essay_checker.word_count(text)} so'z (rasm={from_image})", flush=True)
     try:
-        report = await essay_checker.analyze_essay(text, lang, topic, from_image=from_image)
+        report = await essay_checker.analyze_essay(text, lang, topic, from_image=from_image,
+                                                  cache_key=cache_key)
     except Exception as exc:
         # Kutilmagan xato ham foydalanuvchini javobsiz qoldirmasligi kerak.
         import traceback
@@ -357,7 +477,7 @@ async def _analyze_and_send(message: Message, state: FSMContext, lang, text,
         print(f"[check] hisobot olinmadi: {reason}", flush=True)
         # AI javob bera olmadi: olingan kunlik birlik (va to'lov) qaytariladi.
         try:
-            await db.refund_service(message.from_user.id, "check",
+            await db.refund_service(uid, "check",
                                     int(data.get("check_paid") or 0))
             await state.update_data(check_quota=False, check_paid=0)
         except Exception as exc:

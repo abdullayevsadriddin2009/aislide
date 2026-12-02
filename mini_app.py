@@ -734,6 +734,8 @@ def api_check():
                                     or payload.get("topic") or "")).strip()[:300]
     body = str(request.form.get("text") or payload.get("text") or "").strip()
     from_image = False
+    # Bir xil fayl qayta yuklansa, ball o'zgarmasin: manba bo'yicha kesh kaliti.
+    cache_key = None
     upload = request.files.get("file")
     if upload and upload.filename:
         name = str(upload.filename).lower()
@@ -744,6 +746,7 @@ def api_check():
         if len(data) > CHECK_MAX_BYTES:
             return jsonify({"ok": False, "error": "size",
                             "message": "Fayl juda katta — 20 MB gacha."}), 400
+        cache_key = "mini:" + hashlib.sha256(data).hexdigest()
         try:
             if name.endswith(CHECK_DOCX):
                 body = essay_checker.extract_docx_text(data)
@@ -776,7 +779,8 @@ def api_check():
         print(f"[mini] check matn: {essay_checker.word_count(body)} so'z "
               f"(rasm={from_image})", flush=True)
         report = asyncio.run(essay_checker.analyze_essay(body, lang, topic,
-                                                        from_image=from_image))
+                                                        from_image=from_image,
+                                                        cache_key=cache_key))
     except Exception as exc:
         print(f"[mini] check xatosi: {type(exc).__name__}: {exc}", flush=True)
         report = None
