@@ -789,9 +789,10 @@ async def cb_slide_count(call: CallbackQuery, state: FSMContext):
         # Oltita rasm parallel chiziladi, keyin BITTA albom bo'lib yuboriladi.
         # Yakka tartibda yuborilsa Telegram har bir foto uchun ~1 soniya kutadi;
         # albom bitta so'rov, shuning uchun kartochkalar darhol keladi.
-        images = await asyncio.gather(*(
-            asyncio.to_thread(render_design_preview_jpeg, key, lang)
-            for key in DESIGN_KEYS))
+        # Kartochkalar ketma-ket olinadi: 6 tasini bir vaqtda chizish 256 MB
+        # xotirali hostingda jarayonni o'ldirib yuborardi. Keshlangach tez.
+        images = [await asyncio.to_thread(render_design_preview_jpeg, key, lang)
+                  for key in DESIGN_KEYS]
         captions = [f"{index}. {design_name(key, lang)}"
                     for index, key in enumerate(DESIGN_KEYS, 1)]
         media = [InputMediaPhoto(media=BufferedInputFile(data, filename=f"{index}.jpg"),
