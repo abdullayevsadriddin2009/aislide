@@ -141,6 +141,7 @@ CHAT_VISION_MODELS = {
              "meta-llama/llama-4-scout-17b-16e-instruct",
              "meta-llama/llama-4-maverick-17b-128e-instruct"),
     "cloudflare": ("@cf/meta/llama-3.2-11b-vision-instruct",
+                   "@cf/mistralai/mistral-small-3.1-24b-instruct",
                    "@cf/llava-hf/llava-1.5-7b-hf"),
     "mistral": ("pixtral-12b-2409", "pixtral-large-latest"),
     "openrouter": ("google/gemini-2.5-flash", "qwen/qwen2.5-vl-72b-instruct"),
@@ -798,6 +799,24 @@ def _vision_fail(row, model, status, body):
             if name:
                 _VISION_SKIP[_vision_key(row, name)] = (time.time() + seconds, reason)
     print(f"[check] ⏭ {row.get('name')} / {model}: {reason}", flush=True)
+
+
+def clear_soft_vision_skips():
+    """Qisqa muddatli (429/5xx) chetlatishlarni tozalaydi — sahifani qayta o'qish uchun.
+
+    Kalit darajasidagi uzoq bloklar (hudud cheklovi, balans, model yo'q — 6 soat)
+    saqlanadi: ularni qayta so'rash faqat bekorga urinish bo'lardi. 90-120s lik
+    «so'rov limiti» esa bir daqiqada tiklanadi, shuning uchun qayta urinishda
+    tozalanadi.
+    """
+    now = time.time()
+    for key, entry in list(_VISION_SKIP.items()):
+        try:
+            until = float(entry[0])
+        except (TypeError, IndexError):
+            continue
+        if 0 < until - now <= 300:
+            _VISION_SKIP.pop(key, None)
 
 
 async def _vision_post(url, payload, total=90):

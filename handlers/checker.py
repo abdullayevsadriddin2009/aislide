@@ -196,6 +196,45 @@ def _file_key(data):
     return "file:" + hashlib.sha256(data).hexdigest()
 
 
+_OCR_RETRY_WAITS = (20, 40)
+
+
+async def _ocr_retry(data, lang, semaphore=None):
+    """Bir sahifani o'qiydi; rasm o'qish xizmati band bo'lsa o'zi qayta urinadi.
+
+    Qo'lyozma aniq bo'lsa ham, bir vaqtda ketgan so'rovlar provayderning
+    daqiqalik limitiga urilib «sahifa o'qilmadi» bo'lib qolardi (foydalanuvchi
+    aybsiz bo'lsa ham sahifani qayta yuborishga majbur edi). Endi 429/5xx
+    chetlatishlari tozalanib, sahifa 20s va 40s dan keyin yana o'qiladi.
+    """
+    for attempt, wait in enumerate((0,) + _OCR_RETRY_WAITS):
+        if wait:
+            await asyncio.sleep(wait)
+            essay_checker.clear_soft_vision_skips()
+        try:
+            if semaphore is None:
+                text = await essay_checker.ocr_image(data, lang)
+            else:
+                async with semaphore:
+                    text = await essay_checker.ocr_image(data, lang)
+            reason = essay_checker.LAST_OCR_REASON
+        except Exception as exc:
+            print(f"[check] sahifa o'qilmadi: {type(exc).__name__}: {exc}", flush=True)
+            text, reason = "", "unavailable"
+        if str(text or "").strip():
+            if attempt:
+                print(f"[check] sahifa {attempt}-qayta urinishda o'qildi: "
+                      f"{essay_checker.word_count(text)} so'z", flush=True)
+            return text, reason
+        if reason != "unavailable":
+            # Rasm haqiqatan bo'sh/o'qilmaydigan: qayta urinish foydasiz.
+            return text, reason
+        if attempt < len(_OCR_RETRY_WAITS):
+            print(f"[check] sahifa o'qilmadi (xizmat band) — "
+                  f"{_OCR_RETRY_WAITS[attempt]}s dan keyin qayta urinamiz", flush=True)
+    return "", "unavailable"
+
+
 async def _read_work(message: Message, lang):
     """Xabardan matn ajratadi. (matn, xatolik_kaliti, kesh_kaliti)."""
     if message.document:
@@ -209,12 +248,12 @@ async def _read_work(message: Message, lang):
             return (await asyncio.to_thread(essay_checker.extract_docx_text, data),
                     "", _file_key(data))
         if name.endswith(_IMAGES):
-            return (await essay_checker.ocr_image(data, lang),
+            return (await _ocr_retry(data, lang),
                     "check_image_unreadable", _file_key(data))
         return essay_checker.decode_text(data), "", _file_key(data)
     if message.photo:
         data = await _download(message)
-        return (await essay_checker.ocr_image(data, lang),
+        return (await _ocr_retry(data, lang),
                 "check_image_unreadable", _file_key(data))
     if (message.text or "").strip():
         return message.text.strip(), "", None
@@ -281,14 +320,9 @@ async def _flush_album(chat_id, token):
     semaphore = asyncio.Semaphore(2)
 
     async def read_page(data):
-        async with semaphore:
-            try:
-                text = await essay_checker.ocr_image(data, lang)
-                # Sababni shu yerda o'qiymiz: keyingi sahifa uni o'zgartirib qo'yadi.
-                return text, essay_checker.LAST_OCR_REASON
-            except Exception as exc:
-                print(f"[check] sahifa o'qilmadi: {type(exc).__name__}: {exc}", flush=True)
-                return "", "unavailable"
+        # Har bir sahifa o'zi qayta urinadi: baho faqat barcha sahifalar
+        # o'qilgandan keyin qo'yiladi, shuning uchun bu yerda kutish arzon.
+        return await _ocr_retry(data, lang, semaphore)
 
     pages = await asyncio.gather(*(read_page(data) for data in images))
     text = "\n\n".join(page.strip() for page, _reason in pages
