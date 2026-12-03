@@ -20,16 +20,6 @@ import asyncio
 import json
 import os
 
-try:
-    import firebase_admin
-    from firebase_admin import credentials, firestore
-    HAS_FIREBASE_SDK = True
-except Exception:  # firebase-admin o'rnatilmagan muhitlar
-    firebase_admin = None
-    credentials = None
-    firestore = None
-    HAS_FIREBASE_SDK = False
-
 KEY_PATHS = [
     "/etc/secrets/firebase_key.json",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "firebase_key.json"),
@@ -38,6 +28,36 @@ KEY_PATHS = [
 ENV_KEY_VARS = ("FIREBASE_CREDENTIALS_JSON", "FIREBASE_KEY_JSON", "FIREBASE_SERVICE_ACCOUNT")
 
 STARTUP_ERROR = ""
+
+def _key_configured():
+    """Kalit yo'q bo'lsa firebase-admin umuman yuklanmaydi.
+
+    256 MB xotirali hostinglarda (alwaysdata Free) bu paket bekorga ~25 MB
+    egallaydi va bot jarayoni limitga urilib o'chadi. Kalit bo'lmasa modul
+    ishlatilmaydi, shuning uchun import ham qilinmaydi.
+    """
+    for var in ENV_KEY_VARS:
+        if os.getenv(var, "").strip():
+            return True
+    return any(os.path.isfile(path) for path in KEY_PATHS)
+
+
+firebase_admin = None
+credentials = None
+firestore = None
+HAS_FIREBASE_SDK = False
+if _key_configured():
+    try:
+        import firebase_admin
+        from firebase_admin import credentials, firestore
+        HAS_FIREBASE_SDK = True
+    except Exception:  # firebase-admin o'rnatilmagan muhitlar
+        firebase_admin = None
+        credentials = None
+        firestore = None
+        HAS_FIREBASE_SDK = False
+else:
+    STARTUP_ERROR = "firebase_key.json topilmadi"
 
 
 def _build_client():
