@@ -41,6 +41,15 @@ HF_S3_ACCESS_KEY_ID = os.environ.get("HF_S3_ACCESS_KEY_ID", "").strip()
 HF_S3_SECRET_ACCESS_KEY = os.environ.get("HF_S3_SECRET_ACCESS_KEY", "").strip()
 
 AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "120"))
+# AI so'rovlari uchun proksi (http:// yoki socks5:// manzil).
+# Google kaliti «User location is not supported» bersa, shu yerga boshqa
+# hududdagi proksi yozilsa Gemini yana ishlaydi. Bo'sh bo'lsa ishlatilmaydi.
+AI_PROXY = os.getenv("AI_PROXY", "").strip()
+# Bitta AI so'rovi uchun provayderlarni sinash byudjeti (soniya). Bir model
+# javob bermay 120s kutib tursa, 10-12 modelni sinash hujjat generatsiyasini
+# GEN_TIMEOUT (15 daqiqa) ichida tugatib ulgurmaydi va foydalanuvchi hech
+# narsa olmaydi. Byudjet tugasa, so'rov tezda zaxira matnga o'tadi.
+AI_ATTEMPT_BUDGET = int(os.getenv("AI_ATTEMPT_BUDGET", "180"))
 # Bitta hujjat uchun umumiy chegara: undan oshsa xato xabari yuboriladi, jim qolmaydi.
 GEN_TIMEOUT = int(os.getenv("GEN_TIMEOUT", "900"))
 

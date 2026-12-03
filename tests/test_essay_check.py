@@ -645,6 +645,30 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(ec._join_halves(["bir ikki", "uch to'rt"]),
                          "bir ikki\nuch to'rt")
 
+    def test_open_notebook_spread_is_read_as_two_pages(self):
+        """Ochilgan daftar surati chap/o'ng sahifaga bo'linadi (qatorlar aralashmasin)."""
+        from PIL import Image
+        wide = io.BytesIO()
+        Image.new("RGB", (1200, 800), "white").save(wide, format="JPEG")
+        self.assertEqual(len(ec.split_spread(wide.getvalue())), 2)
+        tall = io.BytesIO()
+        Image.new("RGB", (800, 1200), "white").save(tall, format="JPEG")
+        self.assertEqual(ec.split_spread(tall.getvalue()), [])
+        self.assertEqual(ec.split_spread(b"not-an-image"), [])
+
+    def test_location_block_skips_the_whole_google_key(self):
+        """«location is not supported» — butun kalit chetlatiladi, faqat bitta model emas."""
+        row = {"name": "Google AI 1", "provider": "google",
+               "models": "gemini-2.5-flash,gemini-2.0-flash"}
+        ec._VISION_SKIP.clear()
+        ec._VISION_ROW_SKIP.clear()
+        ec._vision_fail(row, "gemini-2.5-flash", 400,
+                        'User location is not supported for the API use.')
+        self.assertTrue(ec._vision_row_skipped(row))
+        self.assertTrue(ec._vision_skipped(row, "gemini-2.0-flash"))
+        ec._VISION_SKIP.clear()
+        ec._VISION_ROW_SKIP.clear()
+
     def test_ocr_line_breaks_are_joined(self):
         raw = "Yangi Oʻzbe-\nkiston nashri, maʼlumot-\nlariga ko'ra"
         self.assertEqual(ec.clean_ocr_text(raw),

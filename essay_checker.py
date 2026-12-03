@@ -33,6 +33,7 @@ import time
 import aiohttp
 
 import ai_pool
+from config import AI_PROXY
 
 MAX_CHARS = 15000          # bir marta tekshiriladigan matn hajmi
 MAX_ERRORS = 30            # imlo to'liq ko'rib chiqilsin: har bir xato alohida
@@ -629,6 +630,10 @@ OCR_PROMPT = (
     "ш, ч, нг harflari. Hech bir harfni tushirib qoldirmang va alifboni almashtirmang.\n"
     "- Daftar chizig'iga yozilgan mayda harflarni ham o'qing; qator chetidagi, "
     "sarlavha va sana kabi yozuvlarni ham qo'shing.\n"
+    "- Agar rasmda ochilgan daftar (ikki sahifa yonma-yon) yoki gazeta uslubidagi "
+    "ustunlar bo'lsa, avval chap sahifa/ustunni to'liq, keyin o'ng sahifa/ustunni "
+    "yozing. Qatorni o'rtadagi buklama yoki ustunlar orasidan birlashtirmang: "
+    "chapdagi gapning oxiri bilan o'ngdagi gapning boshi bitta gap bo'lib qolmasin.\n"
     "- Ustidan chizilgan (bekor qilingan) so'z yoki gapni matnga QO'SHMANG: "
     "yozuvchi uni o'chirgan, u xato sifatida hisoblanmaydi. Agar chizilgan so'z "
     "yoniga tuzatilgan variant yozilgan bo'lsa, faqat tuzatilgan variantni yozing. "
@@ -731,6 +736,20 @@ def _vision_text(raw):
 # qo'lyozmada o'nlab bekorga so'rov degani. Xato bergan model vaqtincha
 # chetlatiladi, shunda ishlaydigan modelga tezroq yetib boramiz.
 _VISION_SKIP = {}
+# Butun kalit uchun tanaffus (hudud cheklovi, balans): model nomi jonli
+# katalogdan kelgan bo'lsa ham bu kalit sinalmaydi.
+_VISION_ROW_SKIP = {}
+
+
+def _vision_row_skipped(row):
+    name = str(row.get("name") or "")
+    entry = _VISION_ROW_SKIP.get(name)
+    if not entry:
+        return False
+    if time.time() >= entry[0]:
+        _VISION_ROW_SKIP.pop(name, None)
+        return False
+    return True
 
 
 def _vision_key(row, model):
@@ -749,11 +768,14 @@ def _vision_skipped(row, model):
 
 def _vision_fail(row, model, status, body):
     low = str(body or "").lower()
+    key_level = False
     if "location is not supported" in low:
         # Kalit hudud cheklovi bilan yopilgan: qayta urinish foydasiz.
         seconds, reason = 6 * 3600, "hudud cheklangan (location not supported)"
+        key_level = True
     elif status == 402 or "insufficient balance" in low:
         seconds, reason = 6 * 3600, "balans tugagan"
+        key_level = True
     elif status == 429:
         minute = ("perminute" in low or "per minute" in low or "per_minute" in low)
         seconds = 90 if minute else (1800 if ("quota" in low or "billing" in low) else 90)
@@ -767,11 +789,20 @@ def _vision_fail(row, model, status, body):
     else:
         return
     _VISION_SKIP[_vision_key(row, model)] = (time.time() + seconds, reason)
+    if key_level:
+        # Hudud cheklovi/balans kalitning barcha modellariga tegishli: qolgan
+        # 6-7 modelni sinab, har biriga bir xil 400 olish bekorga so'rov.
+        _VISION_ROW_SKIP[str(row.get("name") or "")] = (time.time() + seconds, reason)
+        for name in str(row.get("models") or "").split(","):
+            name = name.strip()
+            if name:
+                _VISION_SKIP[_vision_key(row, name)] = (time.time() + seconds, reason)
     print(f"[check] ⏭ {row.get('name')} / {model}: {reason}", flush=True)
 
 
 async def _vision_post(url, payload, total=90):
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total)) as session:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total),
+                                     proxy=AI_PROXY or None) as session:
         async with session.post(url, json=payload) as resp:
             return resp.status, await resp.text()
 
@@ -870,7 +901,8 @@ async def _chat_vision_call(row, model, image_data, mime, prompt, total=120):
         }],
     }
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total)) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total),
+                                         proxy=AI_PROXY or None) as session:
             async with session.post(f"{base}/chat/completions", json=payload,
                                     headers={"Authorization": f"Bearer {key}"}) as resp:
                 status, body = resp.status, await resp.text()
@@ -1028,6 +1060,38 @@ def split_page(data):
         return []
 
 
+def split_spread(data):
+    """Ochilgan daftar (ikki sahifa yonma-yon) suratini chap/o'ng yarmga bo'ladi.
+
+    Bunday suratda model qatorlarni o'rtadagi buklama orqali birlashtiradi:
+    chap sahifadagi gapning oxiriga o'ng sahifadagi gapning boshi qo'shilib,
+    matn ma'nosiz bo'lib qoladi va esse noto'g'ri baholanadi. Har yarim
+    alohida o'qilsa, har bir sahifa matni to'g'ri tartibda chiqadi.
+    """
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB")
+            width, height = image.size
+            # Faqat keng (landshaft) va yetarlicha katta surat: daftar ikki
+            # sahifasi yonma-yon. Kichik eskizda bo'lish mantiqsiz.
+            if width < height * 1.15 or width < 900:
+                return []
+            overlap = max(20, int(width * 0.02))
+            middle = width // 2
+            boxes = ((0, 0, middle + overlap, height),
+                     (middle - overlap, 0, width, height))
+            parts = []
+            for box in boxes:
+                buffer = io.BytesIO()
+                image.crop(box).save(buffer, format="JPEG", quality=92, optimize=True)
+                parts.append(buffer.getvalue())
+        return parts
+    except Exception as exc:
+        print(f"[check] daftarni bo'lib bo'lmadi: {type(exc).__name__}: {exc}", flush=True)
+        return []
+
+
 def _join_halves(parts):
     """Ustma-ust tushuvchi bo'laklarni takrorlamasdan birlashtiradi."""
     text = ""
@@ -1176,6 +1240,8 @@ async def _ocr_candidates(rows):
     """Sinash tartibi: (kalit, model, tur) ro'yxati."""
     pairs = []
     for row in rows:
+        if _vision_row_skipped(row):
+            continue
         provider = str(row.get("provider") or "")
         configured = [m.strip() for m in str(row.get("models") or "").split(",")
                       if m.strip()]
@@ -1244,16 +1310,39 @@ async def ocr_image(image_data, lang="uz"):
     # Jami urinish byudjeti cheklangan: bitta sahifa uchun 8 ta so'rovdan
     # ko'proq ketmaydi, aks holda bepul kvotalar bir vaqtda tugaydi.
     budget = OCR_BUDGET
+    # Ochilgan daftar surati: qatorlar o'rtadagi buklama orqali aralashib
+    # ketmasligi uchun chap va o'ng sahifa alohida o'qiladi.
+    spread = split_spread(data)
+    spread_done = False
     for index, (row, model, kind) in enumerate(pairs):
         if budget <= 0 or word_count(best) >= OCR_ENOUGH_WORDS:
             break
         if _vision_skipped(row, model):
             continue
         budget -= 1
-        # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
-        text, served = await _ocr_page(row, model, data, mime, kind=kind,
-                                       alternates=pairs[index + 1:index + 3])
-        served_any = served_any or served
+        if spread and not spread_done:
+            spread_done = True
+            parts = []
+            for half in spread:
+                part_text, part_served = await _ocr_page(row, model, half, "image/jpeg",
+                                                         kind=kind)
+                served_any = served_any or part_served
+                if part_text.strip():
+                    parts.append(part_text)
+            text = _join_halves(parts)
+            served = bool(parts)
+            print(f"[check] OCR daftar ikki sahifada: {word_count(text)} so'z", flush=True)
+            if word_count(text) < MIN_OCR_WORDS:
+                # Yarmilar yaroqsiz (masalan, surat bir varaq): butun rasmni o'qiymiz.
+                budget -= 1
+                text, served = await _ocr_page(row, model, data, mime, kind=kind,
+                                               alternates=pairs[index + 1:index + 3])
+                served_any = served_any or served
+        else:
+            # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
+            text, served = await _ocr_page(row, model, data, mime, kind=kind,
+                                           alternates=pairs[index + 1:index + 3])
+            served_any = served_any or served
         last_row, last_model, last_kind = row, model, kind
         if word_count(text) > word_count(best):
             best = text
@@ -1261,6 +1350,10 @@ async def ocr_image(image_data, lang="uz"):
             if word_count(best) >= MIN_OCR_WORDS and kind == "google":
                 _VISION_LAST["key"] = str(row.get("name") or "")
                 _VISION_LAST["model"] = model
+            if spread and word_count(best) >= OCR_ENOUGH_WORDS:
+                # Daftar ikki sahifada tartib bilan o'qildi: boshqa modelda
+                # butun rasm qayta o'qilsa, qatorlar yana aralashadi.
+                break
     if word_count(best) >= OCR_ENOUGH_WORDS:
         _ocr_cache_put(cache_key, best)
         return best

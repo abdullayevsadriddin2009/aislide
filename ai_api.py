@@ -20,7 +20,8 @@ import io
 from collections import Counter
 from dotenv import load_dotenv
 load_dotenv()
-from config import AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT, DATA_DIR
+from config import (AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT,
+                    DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET)
 
 LAST_ERROR = "hali sinanmadi"
 
@@ -3478,7 +3479,13 @@ def _quota_window(detail):
 def _note_model_status(api, model, status, detail):
     """Modelni vaqtincha ro'yxatdan chiqarish: yopilgan, band yoki limit tugagan."""
     low = str(detail or "").lower()
-    if status in (404, 410) or "no longer available" in low:
+    if "location is not supported" in low:
+        # Kalit hudud cheklovi bilan yopilgan: boshqa modellar ham xuddi shu
+        # javobni beradi, shuning uchun butun kalit 6 soatga chetlatiladi.
+        _skip_model(api, model, 6 * 3600, "hudud cheklangan (location not supported)")
+    elif "api key not valid" in low or "api_key_invalid" in low:
+        _skip_model(api, model, 6 * 3600, "kalit provayder uchun yaroqsiz")
+    elif status in (404, 410) or "no longer available" in low:
         _skip_model(api, model, 6 * 3600, "model mavjud emas")
     elif status in (503, 529) or "high demand" in low or "overloaded" in low:
         _skip_model(api, model, 120, "model vaqtincha band")
@@ -3508,6 +3515,13 @@ def _failure(api, status, body, model=""):
                 _log(f"⏹ {api.get('name', 'API')} o'chirildi: manzil API emas")
         except Exception:
             pass
+    low = detail.lower()
+    if "location is not supported" in low:
+        # Har bir model uchun bir xil 400 qaytadi: 3 ta Google kaliti × 7 model
+        # = 21 bekorga so'rov o'rniga butun kalitni bir zumda chetga suramiz.
+        _cool_key(api, 6 * 3600, "hudud cheklangan (location not supported)")
+    elif "api key not valid" in low or "api_key_invalid" in low:
+        _cool_key(api, 6 * 3600, "kalit provayder uchun yaroqsiz")
     if model:
         _note_model_status(api, model, status, detail)
     return status, None, detail
@@ -3574,7 +3588,9 @@ async def _try_post(api, model, payload):
                     data["generationConfig"].pop("thinkingConfig", None)
                 elif _google_thinks(model):
                     data["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT)) as session:
+                async with aiohttp.ClientSession(
+                        timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT),
+                        proxy=AI_PROXY or None) as session:
                     async with session.post(url, json=data, timeout=AI_TIMEOUT) as resp:
                         body = await resp.text()
                         if resp.status == 200:
@@ -3601,7 +3617,9 @@ async def _try_post(api, model, payload):
             headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api['api_key']}"}
             url = f"{api['base_url']}/chat/completions"
             p = dict(payload); p["model"] = model
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT)) as session:
+            async with aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT),
+                    proxy=AI_PROXY or None) as session:
                 for attempt in range(2):
                     async with session.post(url, headers=headers, json=p, timeout=AI_TIMEOUT) as resp:
                         body = await resp.text()
@@ -3787,7 +3805,8 @@ async def _discover_models(api):
                    else {"Authorization": f"Bearer {key}"})
         url = f"{base}/models?key={key}" if api.get("type") == "google" else f"{base}/models"
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12),
-                                         headers=headers) as session:
+                                         headers=headers,
+                                         proxy=AI_PROXY or None) as session:
             async with session.get(url) as resp:
                 if resp.status != 200:
                     detail = await resp.text()
@@ -3943,7 +3962,11 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
     errors = []
     attempts = 0
     rate_limited_models = []
+    deadline = time.time() + max(30, int(AI_ATTEMPT_BUDGET))
     for api_offset in range(len(apis)):
+        if time.time() > deadline:
+            errors.append("provayderlarni sinash byudjeti tugadi")
+            break
         api_index = (start_api + api_offset) % len(apis)
         api = apis[api_index]
         if not api.get("api_key"):
@@ -3966,6 +3989,9 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
         # it as key-level and moving on to the next configured provider.
         consecutive_rate_limits = 0
         for model_index, model in enumerate(models):
+            if time.time() > deadline:
+                errors.append("provayderlarni sinash byudjeti tugadi")
+                break
             if _model_skipped(api, model):
                 # Model yopilgan yoki hozir band — navbatdagi modelni sinaymiz.
                 continue
@@ -3992,6 +4018,10 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
             detail = f"{api.get('name', 'API')} / {model}: {reason}"
             errors.append(detail)
             _log(f"❌ {detail}")
+            if _key_cooling(api):
+                # Kalit darajasidagi xato (hudud cheklovi, balans, yaroqsiz
+                # kalit): qolgan modellar aynan shu javobni beradi.
+                break
             if status is None:
                 # Javob umuman kelmadi (timeout/tarmoq): modelni har so'rovda
                 # qayta kutib o'tirmaymiz, 5 daqiqaga chetga suramiz.
@@ -4557,6 +4587,15 @@ async def test_api(timeout=45, concurrency=6):
                 return api["name"], model, True, ""
             if status in (401, 402, 403):
                 dead_keys[api["name"]] = (f"kalit/balans rad etdi (HTTP {status}) — "
+                                          "qolgan modellar sinalmadi")
+            low = str(err or "").lower()
+            if "location is not supported" in low:
+                # Google hudud cheklovi: qolgan modellarni sinash ular ham 400
+                # berishini bilgan holda vaqt yo'qotishdir.
+                dead_keys[api["name"]] = ("hudud cheklangan (location not supported) — "
+                                          "qolgan modellar sinalmadi")
+            elif "api key not valid" in low or "api_key_invalid" in low:
+                dead_keys[api["name"]] = ("kalit provayder uchun yaroqsiz — "
                                           "qolgan modellar sinalmadi")
             return api["name"], model, False, str(err or (f"HTTP {status}" if status else "javob yo'q"))
 
