@@ -3485,6 +3485,10 @@ def _note_model_status(api, model, status, detail):
         _skip_model(api, model, 6 * 3600, "hudud cheklangan (location not supported)")
     elif "api key not valid" in low or "api_key_invalid" in low:
         _skip_model(api, model, 6 * 3600, "kalit provayder uchun yaroqsiz")
+    elif "context_length_exceeded" in low or "reduce the length of the messages" in low:
+        # Kichik kontekstli model: uzun so'rovda javob tokeni ham sig'maydi.
+        # Qisqa so'rovlarda u yana ishlatiladi, shuning uchun 10 daqiqa.
+        _skip_model(api, model, 600, "kontekst juda katta (qisqa so'rovda sinaladi)")
     elif status in (404, 410) or "no longer available" in low:
         _skip_model(api, model, 6 * 3600, "model mavjud emas")
     elif status in (503, 529) or "high demand" in low or "overloaded" in low:
@@ -3676,9 +3680,10 @@ def _salvage_json(text):
     return None
 
 
-# Provider-side hard limits: `allam-2-7b` rejects max_tokens above 4096 with
-# HTTP 400, which used to burn an attempt on every single generation.
-MODEL_MAX_TOKENS = {"allam-2-7b": 4096}
+# Provider-side hard limits: `allam-2-7b` has a 4K context, so a 4096-token
+# completion does not fit next to the prompt and Groq answers HTTP 400
+# «context_length_exceeded». That burned an attempt on every essay check.
+MODEL_MAX_TOKENS = {"allam-2-7b": 1024}
 
 
 def _model_payload(payload, model):

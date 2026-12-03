@@ -1332,12 +1332,16 @@ async def ocr_image(image_data, lang="uz"):
             text = _join_halves(parts)
             served = bool(parts)
             print(f"[check] OCR daftar ikki sahifada: {word_count(text)} so'z", flush=True)
-            if word_count(text) < MIN_OCR_WORDS:
-                # Yarmilar yaroqsiz (masalan, surat bir varaq): butun rasmni o'qiymiz.
+            if word_count(text) < OCR_ENOUGH_WORDS:
+                # Yarmilar to'liq chiqmadi (surat bir varaq bo'lishi ham mumkin):
+                # butun rasmni ham o'qib, uzunroq natijani olamiz.
                 budget -= 1
-                text, served = await _ocr_page(row, model, data, mime, kind=kind,
-                                               alternates=pairs[index + 1:index + 3])
-                served_any = served_any or served
+                full_text, full_served = await _ocr_page(
+                    row, model, data, mime, kind=kind,
+                    alternates=pairs[index + 1:index + 3])
+                served_any = served_any or full_served
+                if word_count(full_text) > word_count(text):
+                    text, served = full_text, full_served
         else:
             # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
             text, served = await _ocr_page(row, model, data, mime, kind=kind,

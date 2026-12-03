@@ -1003,6 +1003,9 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
         
     await msg.edit_text(t("generating", lang))
     await call.answer()
+    # Logda «Yaratilmoqda» qaysi xizmatga tegishli ekani ko'rinsin: muammo
+    # bo'lsa, qaysi bosqichda to'xtaganini shu qatordan topish oson.
+    print(f"[creation] boshlandi: {service} | {topic[:60]}", flush=True)
     language_code = data.get("language", lang)
     # Foydalanuvchi yozgan mavzu o'zgartirilmaydi: tarjima qilinmaydi, matn,
     # titul va rasm qidiruvi aynan shu mavzu bo'yicha bajariladi.
@@ -1190,6 +1193,9 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
     price = 0 if quota["free"] else quota["price"]
     await msg.edit_text(t("generating", lang))
     await call.answer()
+    # Logda «Yaratilmoqda» qaysi xizmatga tegishli ekani ko'rinsin: muammo
+    # bo'lsa, qaysi bosqichda to'xtaganini shu qatordan topish oson.
+    print(f"[creation] boshlandi: {service} | {topic[:60]}", flush=True)
     safe_topic = "".join(c for c in topic[:25] if c.isalnum() or c in " _-").strip() or "document"
     language_code = data.get("language", lang)
     plan = data.get("essay_outline", "")

@@ -307,6 +307,21 @@ async def _flush_album(chat_id, token):
         # Keyingi varaq kelganda oldingi (o'qilgan) sahifalar bilan birlashsin.
         _remember_pages(message.chat.id, images, waiting)
         return
+    # Biror sahifa o'qilmay qolgan bo'lsa (xizmat band), qolgan matn bilan baho
+    # qo'yish noto'g'ri: xulosa yoki asosiy fikr o'sha sahifada bo'lishi mumkin.
+    # Ilgari 3 sahifadan bittasi bo'sh qolsa ham tekshiruv davom etib, «xulosa
+    # yo'q» degan xato xulosa chiqardi.
+    unread = [str(index + 1) for index, (page, reason) in enumerate(pages)
+              if not str(page or "").strip() and reason == "unavailable"]
+    if unread:
+        note = t("check_page_partial", lang, pages=", ".join(unread))
+        try:
+            await waiting.edit_text(note)
+        except Exception:
+            await message.answer(note)
+        # Keyingi varaq kelganda oldingi (o'qilgan) sahifalar bilan birlashsin.
+        _remember_pages(message.chat.id, images, waiting)
+        return
     cache_key = "album:" + hashlib.sha256(b"".join(images)).hexdigest()
     await _analyze_and_send(message, state, lang, text, from_image=True,
                             waiting=waiting, keep_state=True, pages=images,
