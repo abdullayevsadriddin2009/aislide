@@ -8,7 +8,7 @@ import db_firebase
 import asyncio
 import logging
 from aiogram import BaseMiddleware, Bot, Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
+from fsm_storage import SQLiteStorage
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 
@@ -59,7 +59,9 @@ def create_dispatcher(bot):
     Polling (`run.py`) ham, webhook (`asgi.py`) ham shu funksiyani ishlatadi —
     ikkala rejimda xatti-harakat bir xil bo'lishi uchun.
     """
-    dp = Dispatcher(storage=MemoryStorage())
+    # Holat SQLite'da: sayt jarayoni qayta ishga tushsa ham foydalanuvchi
+    # tugma bosgan bosqich yo'qolmaydi (masalan, dizayn tanlash bosqichi).
+    dp = Dispatcher(storage=SQLiteStorage())
     access = AccessMiddleware()
     dp.message.middleware(access)
     dp.callback_query.middleware(access)
