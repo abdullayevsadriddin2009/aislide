@@ -3522,6 +3522,10 @@ def _failure(api, status, body, model=""):
         _cool_key(api, 6 * 3600, "hudud cheklangan (location not supported)")
     elif "api key not valid" in low or "api_key_invalid" in low:
         _cool_key(api, 6 * 3600, "kalit provayder uchun yaroqsiz")
+    elif status in (401, 402) or "insufficient balance" in low:
+        # Balans yo'q yoki kalit rad etilgan: pul qo'shilmaguncha har so'rovda
+        # o'sha kalitni yana bir marta sinash ortiqcha.
+        _cool_key(api, 6 * 3600, "kalit/balans rad etdi")
     if model:
         _note_model_status(api, model, status, detail)
     return status, None, detail
@@ -4529,8 +4533,13 @@ async def test_api(timeout=45, concurrency=6):
 
     global LAST_ERROR
     saved_error = LAST_ERROR
+    # Admin qo'lda test o'tkazmoqda: oldingi chetlatishlar eskirgan bo'lishi
+    # mumkin (balans to'ldirildi, proksi qo'shildi), shuning uchun holat
+    # yangidan tekshiriladi — aks holda hisobot eski ⏭ larni ko'rsatib qoladi.
+    _KEY_SKIP.clear()
+    _MODEL_SKIP.clear()
 
-    no_key, empty, jobs = [], [], []
+    no_key, empty, groups = [], [], []
     bad_keys = {}
     try:
         import ai_pool
@@ -4553,8 +4562,7 @@ async def test_api(timeout=45, concurrency=6):
         if not models:
             empty.append(api["name"])
             continue
-        for model in models:
-            jobs.append((api, model))
+        groups.append((api, list(models)))
 
     semaphore = asyncio.Semaphore(max(1, int(concurrency)))
     # A 10-token probe starves reasoning models (they answer with an empty
@@ -4599,7 +4607,20 @@ async def test_api(timeout=45, concurrency=6):
                                           "qolgan modellar sinalmadi")
             return api["name"], model, False, str(err or (f"HTTP {status}" if status else "javob yo'q"))
 
-    results = await asyncio.gather(*(probe(api, model) for api, model in jobs)) if jobs else []
+    async def run(job_list):
+        if not job_list:
+            return []
+        return await asyncio.gather(*(probe(api, model) for api, model in job_list))
+
+    # Birinchi turda har bir kalitdan bitta model sinaladi. Kalit darajasidagi
+    # xato (hudud cheklovi, balans yo'q) shu zahoti aniqlanadi va o'sha kalitning
+    # qolgan modellari umuman so'ralmaydi. Ilgari hammasi bir vaqtda yuborilardi
+    # va bitta 402 to'rt marta takrorlanib, hisobot «hammasi ishlamaydi» bo'lib
+    # ko'rinardi.
+    results = await run([(api, models[0]) for api, models in groups])
+    leftover = [(api, model) for api, models in groups for model in models[1:]
+                if api["name"] not in dead_keys]
+    results += await run(leftover)
     LAST_ERROR = saved_error
 
     by_api = {}
@@ -4645,6 +4666,21 @@ async def test_api(timeout=45, concurrency=6):
                 lines.append(f"   ⏭ {model} — {reason}")
             else:
                 lines.append(f"   ❌ {model} — {detail}" if detail else f"   ❌ {model}")
+
+    # Natija «hech narsa ishlamaydi» bo'lib ko'rinmasin: xatolarning sababi
+    # kodda emas, provayder tomonda ekanini aniq aytamiz.
+    text_all = " ".join(str(detail or "") for _, _, _, detail in results).lower()
+    if "location is not supported" in text_all:
+        lines.append("")
+        lines.append("ℹ️ Google kalitlari server hududida yopilgan — kalit xato emas. "
+                     "Boshqa hududdagi proksi bo'lsa AI_PROXY ga yozing, aks holda "
+                     "Google 6 soatga chetlatilib, ish Groq/Cloudflare'da davom etadi.")
+    if "http 402" in text_all or "insufficient balance" in text_all:
+        lines.append("ℹ️ 402 — provayderda balans/subscription yo'q: token to'g'ri "
+                     "bo'lsa ham pul qo'shilmaguncha ishlamaydi.")
+    if any(item[2] for item in results):
+        lines.append("ℹ️ Bot uchun bitta ishlaydigan provayder yetarli — ✅ turganlari "
+                     "ishlatiladi, ❌ lar navbatdan chetlatiladi.")
     return "\n".join(lines)
 
 def _extract_json(text):
