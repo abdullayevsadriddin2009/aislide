@@ -75,9 +75,19 @@ WEB_ADMIN_PORT = int(os.getenv("PORT", os.getenv("WEB_ADMIN_PORT", "5000")))
 WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "").strip()
 WEB_ADMIN_SECRET_KEY = os.getenv("WEB_ADMIN_SECRET_KEY", "").strip()
 
+# ===== Webhook (alwaysdata va shunga o'xshash hostinglar) =====
+# Bot webhook rejimida (asgi.py) ishlaganda uning public HTTPS manzili va
+# update'ni imzolovchi maxfiy yo'l qismi. PUBLIC_URL bo'sh bo'lsa webhook
+# o'rnatilmaydi (polling rejimi ishlatiladi).
+PUBLIC_URL = (os.getenv("PUBLIC_URL", "").strip()
+              or (os.getenv("WEBAPP_URL", "").strip())).rstrip("/")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+
 # ===== Telegram Mini App =====
-# HTTPS manzil (Render domeni). Bo'sh bo'lsa Mini App tugmasi ko'rsatilmaydi.
+# HTTPS manzil (Render domeni, alwaysdata sayti). Bo'sh bo'lsa Mini App
+# tugmasi ko'rsatilmaydi.
 WEBAPP_URL = (os.getenv("WEBAPP_URL", "").strip()
+              or PUBLIC_URL
               or (os.getenv("RENDER_EXTERNAL_URL", "").strip())).rstrip("/")
 # Chat input yonidagi menyu tugmasining matni (Telegram cheklovi: 64 belgi).
 MINI_APP_TEXT = (os.getenv("MINI_APP_TEXT", "").strip() or "Ilova")[:64]

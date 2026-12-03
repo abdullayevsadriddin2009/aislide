@@ -1,5 +1,8 @@
 """Ai Slide Bot — asosiy ishga tushirish fayli.
 Ishga tushirish: python run.py
+
+alwaysdata kabi hostinglarda bot webhook rejimida `asgi.py` orqali ishlaydi;
+bu fayl lokal ishlash (polling) va umumiy sozlash funksiyalarini beradi.
 """
 import db_firebase
 import asyncio
@@ -50,57 +53,12 @@ class AccessMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-async def _resolve_webapp_url(bot):
-    """Mini App uchun public HTTPS manzil: WEBAPP_URL -> Render domeni -> webhook domeni.
+def create_dispatcher(bot):
+    """Router, middleware va xato handler'i bilan Dispatcher yasaydi.
 
-    Telegram web_app tugmasi faqat https:// manzil bilan ko'rinadi, shuning uchun
-    qo'lda sozlanmagan bo'lsa botning o'z webhook manzilidan domen olinadi.
+    Polling (`run.py`) ham, webhook (`asgi.py`) ham shu funksiyani ishlatadi —
+    ikkala rejimda xatti-harakat bir xil bo'lishi uchun.
     """
-    if config.WEBAPP_URL:
-        return config.WEBAPP_URL
-    try:
-        info = await bot.get_webhook_info()
-        url = (info.url or "").strip()
-    except Exception as e:
-        log.warning("Webhook manzilini olib bo'lmadi: %s", e)
-        return ""
-    if not url.startswith("https://"):
-        return ""
-    origin = "/".join(url.split("/")[:3])
-    config.WEBAPP_URL = origin.rstrip("/")
-    log.info("Mini App manzili webhook domenidan olindi: %s", config.WEBAPP_URL)
-    return config.WEBAPP_URL
-
-
-async def _notify_admin(bot, text):
-    try:
-        if config.ADMIN_ID:
-            await bot.send_message(int(config.ADMIN_ID), text)
-    except Exception:
-        pass
-
-
-async def main():
-    if not config.BOT_TOKEN:
-        log.error("BOT_TOKEN muhit o'zgaruvchisi sozlanmagan. .env yoki hosting Environment Variables ichida kiriting.")
-        return
-    if not config.WEB_ADMIN_PASSWORD:
-        log.warning("WEB_ADMIN_PASSWORD sozlanmagan: web-admin login vaqtincha yopiq bo'ladi.")
-    await db.get_db()
-    log.info("Database initialized: %s", config.DB_PATH)
-    # Firebase-ga ulanish (agar kalit fayl bo'lsa)
-    if db_firebase.db:
-        log.info("Firebase ulandi: foydalanuvchilar va harakatlar saqlanadi")
-    else:
-        log.warning("Firebase ulanmadi — firebase_key.json yo'q")
-    log.info("Database initialized: %s", config.DB_PATH)
-
-    session = AiohttpSession(proxy=config.PROXY_URL) if config.PROXY_URL else None
-    if session:
-        log.info("Proxy ishlatilmoqda: %s", config.PROXY_URL)
-
-    bot = Bot(token=config.BOT_TOKEN, session=session,
-              default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher(storage=MemoryStorage())
     access = AccessMiddleware()
     dp.message.middleware(access)
@@ -113,7 +71,6 @@ async def main():
         Ilgari generate() xato bersa "Yaratilmoqda..." xabari shundayligicha
         qolib, foydalanuvchiga hech narsa kelmasdi.
         """
-        from aiogram.types import ErrorEvent  # noqa: F401  (turi hujjat uchun)
         exc = event.exception
         log.exception("Handler xatosi: %s: %s", type(exc).__name__, exc)
 
@@ -148,6 +105,105 @@ async def main():
     dp.include_router(checker.router)
     dp.include_router(creation.router)
     dp.include_router(user.router)
+    return dp
+
+
+async def _resolve_webapp_url(bot):
+    """Mini App uchun public HTTPS manzil: WEBAPP_URL -> Render domеni -> webhook domeni.
+
+    Telegram web_app tugmasi faqat https:// manzil bilan ko'rinadi, shuning uchun
+    qo'lda sozlanmagan bo'lsa botning o'z webhook manzilidan domen olinadi.
+    """
+    if config.WEBAPP_URL:
+        return config.WEBAPP_URL
+    try:
+        info = await bot.get_webhook_info()
+        url = (info.url or "").strip()
+    except Exception as e:
+        log.warning("Webhook manzilini olib bo'lmadi: %s", e)
+        return ""
+    if not url.startswith("https://"):
+        return ""
+    origin = "/".join(url.split("/")[:3])
+    config.WEBAPP_URL = origin.rstrip("/")
+    log.info("Mini App manzili webhook domenidan olindi: %s", config.WEBAPP_URL)
+    return config.WEBAPP_URL
+
+
+async def _notify_admin(bot, text):
+    try:
+        if config.ADMIN_ID:
+            await bot.send_message(int(config.ADMIN_ID), text)
+    except Exception:
+        pass
+
+
+async def set_menu_button(bot, webapp_url):
+    """Chat input yonidagi Mini App tugmasi va buyruqlar ro'yxati."""
+    from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+    await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+        text=config.MINI_APP_TEXT,
+        web_app=WebAppInfo(url=webapp_url + "/app"),
+    ))
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Boshlash — asosiy menyu"),
+        BotCommand(command="app", description="📱 Mini App — barcha xizmatlar"),
+        BotCommand(command="chat", description="💬 AI Chat — savol-javob"),
+        BotCommand(command="price", description="💲 Narxlar va bepul limit"),
+        BotCommand(command="balance", description="💰 Balans holati"),
+        BotCommand(command="buy", description="💳 Balansni to'ldirish"),
+        BotCommand(command="referral", description="🎁 Referal — do'st taklif qilish"),
+        BotCommand(command="help", description="❓ Yordam — qanday ishlaydi"),
+    ])
+
+
+async def setup_telegram(bot, webapp_url):
+    """Mini App tugmasi, buyruqlar va bot tavsifini Telegram'da o'rnatadi."""
+    from aiogram.types import BotCommand  # noqa: F401  (tur hujjat uchun)
+    await set_menu_button(bot, webapp_url)
+    try:
+        from texts import t as _t
+        limit = await db.get_daily_limit()
+        await bot.set_my_short_description(
+            short_description=_t("bot_short_description", "uz", limit=limit))
+        await bot.set_my_description(
+            description=_t("bot_description", "uz", limit=limit))
+        try:
+            await bot.set_my_short_description(
+                short_description=_t("bot_short_description", "ru", limit=limit),
+                language_code="ru")
+            await bot.set_my_description(
+                description=_t("bot_description", "ru", limit=limit),
+                language_code="ru")
+        except Exception as ru_exc:
+            log.warning("Rus tilidagi tavsif o'rnatilmadi: %s", ru_exc)
+        log.info("Bot tavsifi yangilandi (uz/ru).")
+    except Exception as desc_exc:
+        log.warning("Bot tavsifi o'rnatilmadi: %s", desc_exc)
+    log.info("Mini App menyu tugmasi o'rnatildi: %s/app", webapp_url)
+
+
+async def main():
+    if not config.BOT_TOKEN:
+        log.error("BOT_TOKEN muhit o'zgaruvchisi sozlanmagan. .env yoki hosting Environment Variables ichida kiriting.")
+        return
+    if not config.WEB_ADMIN_PASSWORD:
+        log.warning("WEB_ADMIN_PASSWORD sozlanmagan: web-admin login vaqtincha yopiq bo'ladi.")
+    await db.get_db()
+    log.info("Database initialized: %s", config.DB_PATH)
+    # Firebase-ga ulanish (agar kalit fayl bo'lsa)
+    if db_firebase.db:
+        log.info("Firebase ulandi: foydalanuvchilar va harakatlar saqlanadi")
+    else:
+        log.warning("Firebase ulanmadi — firebase_key.json yo'q")
+
+    session = AiohttpSession(proxy=config.PROXY_URL) if config.PROXY_URL else None
+    if session:
+        log.info("Proxy ishlatilmoqda: %s", config.PROXY_URL)
+
+    bot = Bot(token=config.BOT_TOKEN, session=session,
+              default=DefaultBotProperties(parse_mode="HTML"))
+    dp = create_dispatcher(bot)
 
     try:
         start_web_thread()
@@ -173,47 +229,10 @@ async def main():
     except Exception as e:
         log.warning("Dizayn preview'lari oldindan tayyorlanmadi: %s", e)
 
-    # Mini App: chat input yonidagi "Ilova" tugmasi
     await _resolve_webapp_url(bot)
     if config.WEBAPP_URL:
         try:
-            from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
-            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
-                text=config.MINI_APP_TEXT,
-                web_app=WebAppInfo(url=config.WEBAPP_URL + "/app"),
-            ))
-            await bot.set_my_commands([
-                BotCommand(command="start", description="Boshlash — asosiy menyu"),
-                BotCommand(command="app", description="📱 Mini App — barcha xizmatlar"),
-                BotCommand(command="chat", description="💬 AI Chat — savol-javob"),
-                BotCommand(command="price", description="💲 Narxlar va bepul limit"),
-                BotCommand(command="balance", description="💰 Balans holati"),
-                BotCommand(command="buy", description="💳 Balansni to'ldirish"),
-                BotCommand(command="referral", description="🎁 Referal — do'st taklif qilish"),
-                BotCommand(command="help", description="❓ Yordam — qanday ishlaydi"),
-            ])
-            # Bot tavsifi (BotFather'dagi «About» va «Description») shu yerdan
-            # yangilanadi — qo'lda yozish shart emas.
-            try:
-                from texts import t as _t
-                limit = await db.get_daily_limit()
-                await bot.set_my_short_description(
-                    short_description=_t("bot_short_description", "uz", limit=limit))
-                await bot.set_my_description(
-                    description=_t("bot_description", "uz", limit=limit))
-                try:
-                    await bot.set_my_short_description(
-                        short_description=_t("bot_short_description", "ru", limit=limit),
-                        language_code="ru")
-                    await bot.set_my_description(
-                        description=_t("bot_description", "ru", limit=limit),
-                        language_code="ru")
-                except Exception as ru_exc:
-                    log.warning("Rus tilidagi tavsif o'rnatilmadi: %s", ru_exc)
-                log.info("Bot tavsifi yangilandi (uz/ru).")
-            except Exception as desc_exc:
-                log.warning("Bot tavsifi o'rnatilmadi: %s", desc_exc)
-            log.info("Mini App menyu tugmasi o'rnatildi: %s/app", config.WEBAPP_URL)
+            await setup_telegram(bot, config.WEBAPP_URL)
         except Exception as e:
             log.warning("Mini App menyu tugmasi o'rnatilmadi: %s", e)
             await _notify_admin(bot, (
@@ -225,9 +244,7 @@ async def main():
         log.warning("WEBAPP_URL sozlanmagan — Mini App tugmasi ko'rinmaydi.")
         await _notify_admin(bot, (
             "⚠️ Mini App tugmasi ko'rinmaydi: public HTTPS manzil yo'q.\n"
-            "Render → Environment → WEBAPP_URL = https://<domen> qo'ying "
-            "va qayta deploy qiling, keyin BotFather → Menu Button ga shu "
-            "manzilning /app qismini yozing."))
+            "WEBAPP_URL = https://<domen> qo'ying va qayta ishga tushiring."))
     try:
         from texts import t
         try:
