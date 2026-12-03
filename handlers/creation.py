@@ -513,6 +513,113 @@ def _eid(event):
         return event.from_user.id, event.message
     return event.from_user.id, event
 
+
+# Chegara ichida tugamasa ham foydalanuvchi jim qolmaydi: «Yaratilmoqda...»
+# xabari yangilanib turadi, oxirida esa fayl yoki aniq xato sababi keladi.
+_PROGRESS_STAGE = {
+    "uz": {"content": "AI matn yozmoqda", "images": "rasmlar tanlanmoqda",
+           "file": "fayl yig'ilmoqda"},
+    "ru": {"content": "AI пишет текст", "images": "подбираются изображения",
+           "file": "собирается файл"},
+    "en": {"content": "AI is writing the text", "images": "selecting images",
+           "file": "building the file"},
+    "tr": {"content": "AI metni yazıyor", "images": "görseller seçiliyor",
+           "file": "dosya hazırlanıyor"},
+    "de": {"content": "KI schreibt den Text", "images": "Bilder werden gewählt",
+           "file": "Datei wird erstellt"},
+    "fr": {"content": "l'IA rédige le texte", "images": "sélection des images",
+           "file": "création du fichier"},
+}
+_PROGRESS_TEXT = {
+    "uz": "⏳ Yaratilmoqda... {elapsed}s o'tdi — {stage}.\nChegara: {limit}s. Tayyor bo'lishi bilan fayl shu chatga yuboriladi.",
+    "ru": "⏳ Создаётся... прошло {elapsed}с — {stage}.\nЛимит: {limit}с. Файл придёт в этот чат, как только будет готов.",
+    "en": "⏳ Generating... {elapsed}s elapsed — {stage}.\nLimit: {limit}s. The file will be sent here as soon as it is ready.",
+    "tr": "⏳ Oluşturuluyor... {elapsed}sn geçti — {stage}.\nSınır: {limit}sn. Dosya hazır olur olmaz bu sohbete gönderilecek.",
+    "de": "⏳ Wird erstellt... {elapsed}s vergangen — {stage}.\nGrenze: {limit}s. Die Datei kommt in diesen Chat, sobald sie fertig ist.",
+    "fr": "⏳ Génération... {elapsed}s écoulées — {stage}.\nLimite : {limit}s. Le fichier arrivera dans ce chat dès qu'il sera prêt.",
+}
+_TIMEOUT_TEXT = {
+    "uz": "⚠️ Yaratish {limit}s ichida tugamadi, shuning uchun to'xtatildi. Bu vaqt uchun kunlik limit sarflanmadi (qaytarildi).\n\nQayta urinib ko'ring: biroz kichikroq hajm yoki qisqaroq mavzu tanlang.",
+    "ru": "⚠️ Создание не завершилось за {limit}с и было остановлено. Лимит за эту попытку не списан (возвращён).\n\nПопробуйте снова: меньший объём или более короткая тема.",
+    "en": "⚠️ Generation did not finish within {limit}s and was stopped. The daily quota for this attempt was not used (it was returned).\n\nPlease try again with a smaller size or a shorter topic.",
+    "tr": "⚠️ Oluşturma {limit}sn içinde bitmediği için durduruldu. Bu deneme için günlük kota kullanılmadı (geri verildi).\n\nDaha küçük hacim veya daha kısa bir konu ile tekrar deneyin.",
+    "de": "⚠️ Die Erstellung wurde nach {limit}s abgebrochen. Das Tageslimit für diesen Versuch wurde nicht verbraucht (zurückerstattet).\n\nBitte erneut versuchen — mit kleinerem Umfang oder kürzerem Thema.",
+    "fr": "⚠️ La génération n'a pas abouti en {limit}s et a été arrêtée. Le quota du jour n'a pas été consommé (il a été rendu).\n\nRéessayez avec un volume plus petit ou un sujet plus court.",
+}
+_PROGRESS_EVERY = 30
+
+
+def _localized(table, lang):
+    return table.get(str(lang or "uz").lower()) or table["en"]
+
+
+async def _progress_ticker(msg, lang, ctx, limit):
+    """Uzoq kutishda «Yaratilmoqda...» xabarini vaqt va bosqich bilan yangilaydi."""
+    import time
+    started = time.time()
+    while True:
+        await asyncio.sleep(_PROGRESS_EVERY)
+        try:
+            elapsed = int(time.time() - started)
+            stage_key = str(ctx.get("stage") or "content")
+            stage = _localized(_PROGRESS_STAGE, lang).get(stage_key) or stage_key
+            await msg.edit_text(_localized(_PROGRESS_TEXT, lang).format(
+                elapsed=elapsed, limit=limit, stage=stage))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Xabar tahrirlanmasa (eski xabar, tarmoq) jarayon davom etadi.
+            pass
+
+
+async def _creation_failed(msg, state, lang, ctx, user_id, limit=0, exc=None):
+    """Chegara yoki xato: limit qaytariladi va aniq sabab yoziladi."""
+    if not ctx.get("sent"):
+        service = ctx.get("service")
+        if service:
+            try:
+                await db.refund_service(user_id, service, int(ctx.get("price") or 0))
+            except Exception as refund_exc:
+                print(f"[creation] limitni qaytarib bo'lmadi: {refund_exc}", flush=True)
+    if exc is None:
+        text = _localized(_TIMEOUT_TEXT, lang).format(limit=limit)
+    else:
+        text = t("gen_error", lang) + f"\n\n🔍 {type(exc).__name__}: {str(exc)[:250]}"
+    try:
+        await msg.edit_text(text, reply_markup=main_kb(lang))
+    except Exception:
+        try:
+            await msg.answer(text, reply_markup=main_kb(lang))
+        except Exception as send_exc:
+            print(f"[creation] xato xabarini yuborib bo'lmadi: {send_exc}", flush=True)
+    try:
+        await state.clear()
+    except Exception:
+        pass
+
+
+async def _guarded_creation(call: CallbackQuery, state: FSMContext, work):
+    """Yaratishni vaqt bilan chegaralaydi: fayl yoki aniq xato — har doim javob."""
+    user_id, msg = _eid(call)
+    lang = await _lang(user_id)
+    limit = max(60, int(getattr(config, "CREATION_TIMEOUT", 480)))
+    ctx = {"stage": "content", "sent": False, "service": None, "price": 0}
+    task = asyncio.create_task(work(call, state, ctx))
+    ticker = asyncio.create_task(_progress_ticker(msg, lang, ctx, limit))
+    try:
+        await asyncio.wait_for(task, timeout=limit)
+    except asyncio.TimeoutError:
+        print(f"[creation] ⏱ {limit}s chegara tugadi "
+              f"(bosqich: {ctx.get('stage')}, xizmat: {ctx.get('service')})", flush=True)
+        await _creation_failed(msg, state, lang, ctx, user_id, limit=limit)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        print(f"[creation] xato: {type(exc).__name__}: {exc}", flush=True)
+        await _creation_failed(msg, state, lang, ctx, user_id, exc=exc)
+    finally:
+        ticker.cancel()
+
 # ===== 1. Xizmat tanlash =====
 @router.callback_query(Creation.service, F.data.startswith("svc:"))
 async def cb_service(call: CallbackQuery, state: FSMContext):
@@ -969,6 +1076,10 @@ async def cb_alphabet(call: CallbackQuery, state: FSMContext):
 # ===== 10. Yaratish =====
 @router.callback_query(Creation.confirm, F.data == "confirm:yes")
 async def cb_confirm(call: CallbackQuery, state: FSMContext):
+    await _guarded_creation(call, state, _perform_confirm)
+
+
+async def _perform_confirm(call: CallbackQuery, state: FSMContext, ctx):
     user_id, msg = _eid(call)
     lang = await _lang(user_id)
     data = await state.get_data()
@@ -1000,7 +1111,10 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
         await state.clear(); await call.answer(); return
     # Bepul limitdan foydalanilgan bo'lsa 0, aks holda yechilgan narx.
     price = 0 if quota["free"] else quota["price"]
-        
+    # Chegara tugasa yoki xato bo'lsa shu limit qaytariladi.
+    ctx["service"] = service
+    ctx["price"] = int(price or 0)
+
     await msg.edit_text(t("generating", lang))
     await call.answer()
     # Logda «Yaratilmoqda» qaysi xizmatga tegishli ekani ko'rinsin: muammo
@@ -1033,14 +1147,26 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
         
         img_paths = []
         if config.SLIDE_IMAGES:
+            # Commons 429 berganda qidiruv cheksiz cho'zilib, fayl umuman
+            # chiqmasdi: rasm bosqichiga alohida byudjet qo'yiladi.
+            ctx["stage"] = "images"
+            img_budget = max(10, int(getattr(config, "IMAGE_COLLECT_BUDGET", 120)))
             try:
                 # One photo per body slide keeps every layout on-topic; the download
                 # budget is still capped so generation stays fast.
                 image_total = slide_image_total(len(slides_content))
-                img_paths = await _collect_images(generation_topic, slides_content, total=image_total, lang=language_code)
+                img_paths = await asyncio.wait_for(
+                    _collect_images(generation_topic, slides_content,
+                                    total=image_total, lang=language_code),
+                    timeout=img_budget)
+            except asyncio.TimeoutError:
+                print(f"[creation] rasm qidiruvi {img_budget}s da to'xtatildi — "
+                      "slaydlar rasmsiz davom etadi", flush=True)
+                img_paths = []
             except Exception as e:
                 print(f"[creation] Image download error: {e}", flush=True)
                 img_paths = []
+            ctx["stage"] = "file"
             
         # python-pptx sinxron va og'ir: alohida oqimda bajariladi, shunda
         # taqdimot yasalayotganda bot boshqa xabarlarga javob berishda davom etadi.
@@ -1076,6 +1202,7 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
             if not pdf_bytes:
                 print("[creation] PPTX→PDF konvertatsiya ishlamadi, PPTX yuboriladi", flush=True)
         pdf_failed = slide_fmt == "pdf" and not pdf_bytes
+        ctx["stage"] = "file"
         if pdf_bytes:
             fname = f"{prefix}_{safe_topic}.pdf".replace(" ", "_")
             doc = BufferedInputFile(pdf_bytes, filename=fname)
@@ -1092,6 +1219,7 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
             caption += "\n\n" + t("pdf_fallback_note", lang)
 
         await msg.answer_document(doc, caption=caption, reply_markup=main_kb(lang))
+        ctx["sent"] = True
         
     else:
         language_code = data.get("language", lang)
@@ -1108,7 +1236,9 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
             options["words"] = words if words in allowed else min(
                 allowed, key=lambda value: abs(value - words))
             options["target_words"] = options["words"]
+        ctx["stage"] = "content"
         text_content, real = await generate(service, generation_topic, options, language_code)
+        ctx["stage"] = "file"
         doc_topic = generation_topic
         if new_alphabet:
             # Sarlavha ham, butun matn ham yangi alifboda.
@@ -1159,6 +1289,7 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
             if detail:
                 caption += f"\n\n🔍 {str(detail)[:350]}"
         await msg.answer_document(doc, caption=caption, reply_markup=main_kb(lang))
+        ctx["sent"] = True
         
     order_id = await db.add_order(user_id, service, topic, options, price, topic[:100])
     if order_id:
@@ -1171,6 +1302,10 @@ async def cb_confirm(call: CallbackQuery, state: FSMContext):
 # ===== 11. Essay: reja tasdiqlandi, to'liq matn yoziladi =====
 @router.callback_query(Creation.essay_outline, F.data == "essay:go")
 async def cb_essay_go(call: CallbackQuery, state: FSMContext):
+    await _guarded_creation(call, state, _perform_essay_go)
+
+
+async def _perform_essay_go(call: CallbackQuery, state: FSMContext, ctx):
     user_id, msg = _eid(call)
     lang = await _lang(user_id)
     data = await state.get_data()
@@ -1191,6 +1326,8 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
                              reply_markup=balance_kb(lang))
         await state.clear(); await call.answer(); return
     price = 0 if quota["free"] else quota["price"]
+    ctx["service"] = service
+    ctx["price"] = int(price or 0)
     await msg.edit_text(t("generating", lang))
     await call.answer()
     # Logda «Yaratilmoqda» qaysi xizmatga tegishli ekani ko'rinsin: muammo
@@ -1203,7 +1340,9 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
     new_alphabet = (str(language_code).lower() == "uz"
                     and data.get("alphabet") == "new")
     options["subject"] = data.get("ref_subject") or data.get("subject_custom") or ""
+    ctx["stage"] = "content"
     text_content, real = await generate(service, generation_topic, options, language_code)
+    ctx["stage"] = "file"
     essay_topic = generation_topic
     if new_alphabet:
         text_content = to_new_alphabet(text_content)
@@ -1240,6 +1379,7 @@ async def cb_essay_go(call: CallbackQuery, state: FSMContext):
         if detail:
             caption += f"\n\n🔍 {str(detail)[:350]}"
     await msg.answer_document(doc, caption=caption, reply_markup=main_kb(lang))
+    ctx["sent"] = True
     order_id = await db.add_order(user_id, service, topic, options, price, topic[:100])
     if order_id:
         saved = _persist_file(order_id, doc.data, doc.filename)

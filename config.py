@@ -52,6 +52,14 @@ AI_PROXY = os.getenv("AI_PROXY", "").strip()
 AI_ATTEMPT_BUDGET = int(os.getenv("AI_ATTEMPT_BUDGET", "180"))
 # Bitta hujjat uchun umumiy chegara: undan oshsa xato xabari yuboriladi, jim qolmaydi.
 GEN_TIMEOUT = int(os.getenv("GEN_TIMEOUT", "900"))
+# Butun yaratish jarayoni (AI matn + rasm qidiruvi + fayl yig'ish) uchun qat'iy
+# chegara. Undan oshsa jarayon to'xtatiladi, limit qaytariladi va foydalanuvchi
+# aniq xato xabarini oladi — «Yaratilmoqda...» abadiy qolib ketmaydi.
+CREATION_TIMEOUT = int(os.getenv("CREATION_TIMEOUT", "480"))
+# Taqdimot uchun rasm qidirishga ketadigan vaqt (soniya). Commons 429 bersa
+# qidiruv cheksiz cho'zilardi va fayl umuman chiqmasdi; tugasa slaydlar
+# rasmsiz (dizayn vizuali bilan) davom etadi.
+IMAGE_COLLECT_BUDGET = int(os.getenv("IMAGE_COLLECT_BUDGET", "120"))
 
 # Taqdimotlarga rasm qo'shish. Standart holatda yoqilgan: rasmlar Wikimedia
 # Commons'dan (bepul, API kalitsiz) slayd sarlavhasiga mosligi tekshirilib olinadi.
