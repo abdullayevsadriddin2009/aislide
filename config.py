@@ -82,6 +82,11 @@ WEB_ADMIN_SECRET_KEY = os.getenv("WEB_ADMIN_SECRET_KEY", "").strip()
 PUBLIC_URL = (os.getenv("PUBLIC_URL", "").strip()
               or (os.getenv("WEBAPP_URL", "").strip())).rstrip("/")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+# Sayt bitta domendagi yo'l ostida joylashsa (masalan
+# calories.alwaysdata.net/aislide) shu prefiks: "/aislide".
+SITE_PREFIX = os.getenv("SITE_PREFIX", "").strip().rstrip("/")
+if SITE_PREFIX and not SITE_PREFIX.startswith("/"):
+    SITE_PREFIX = "/" + SITE_PREFIX
 
 # ===== Telegram Mini App =====
 # HTTPS manzil (Render domeni, alwaysdata sayti). Bo'sh bo'lsa Mini App

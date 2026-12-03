@@ -482,6 +482,14 @@ def mini_page():
         injected.append("window.__BOT_LINK__=" + json.dumps(f"https://t.me/{username}") + ";")
     if injected:
         html = html.replace('"use strict";', '"use strict";' + "".join(injected), 1)
+    # Sayt domendagi yo'l ostida tursa (masalan calories.alwaysdata.net/aislide)
+    # sahifadagi mutlaq yo'llar ham prefiks bilan yozilishi kerak: aks holda
+    # /api/mini va /design-preview so'rovlari domendagi boshqa saytga ketadi.
+    prefix = (getattr(config, "SITE_PREFIX", "") or "").rstrip("/")
+    if prefix:
+        for path in ("/api/mini", "/design-preview"):
+            html = html.replace('"' + path, '"' + prefix + path)
+            html = html.replace("`" + path, "`" + prefix + path)
     return Response(html, mimetype="text/html")
 
 

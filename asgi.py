@@ -129,11 +129,18 @@ async def lifespan(_: Starlette):
             pass
 
 
+flask_wsgi = WSGIMiddleware(flask_app)
+
 routes = [
     Route("/webhook/{secret}", webhook, methods=["POST"]),
-    # alwaysdata sayt manzili /aislide yo'li bilan berilsa ham ishlashi uchun.
-    Route("/aislide/webhook/{secret}", webhook, methods=["POST"]),
-    Mount("/", app=WSGIMiddleware(flask_app)),
 ]
+# alwaysdata sayti manzilga yo'l qo'shib beriladi (masalan
+# calories.alwaysdata.net/aislide). Prefiks bilan ham, prefikssiz ham ishlashi
+# uchun ikkala variant ro'yxatga olinadi: hosting prefiksni olib tashlasa ham,
+# tashlamasa ham bot va Mini App ishlayveradi.
+if config.SITE_PREFIX:
+    routes.append(Route(f"{config.SITE_PREFIX}/webhook/{{secret}}", webhook, methods=["POST"]))
+    routes.append(Mount(config.SITE_PREFIX, app=flask_wsgi))
+routes.append(Mount("/", app=flask_wsgi))
 
 app = Starlette(routes=routes, lifespan=lifespan)

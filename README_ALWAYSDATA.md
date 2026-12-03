@@ -5,7 +5,7 @@ Bot Render'dagi kabi 24/7 polling bilan emas, alwaysdata'ning **sayt** jarayonid
 jarayonlari (Services) faqat pullik rejalarda bor, sayt esa Telegram'dan update
 kelganda o'zi uyg'onadi va bo'sh turganda to'xtab turadi.
 
-Hozirgi holat (akkaunt `calories`):
+Hozirgi holat (akkaunt `calories`, **ishga tushirilgan**):
 
 | Nima | Qiymat |
 |---|---|
@@ -14,31 +14,40 @@ Hozirgi holat (akkaunt `calories`):
 | Baza | `/home/calories/aislide/data/bot_database.db` (SQLite) |
 | Sozlamalar | `/home/calories/aislide/.env` (chmod 600) |
 | Kirish nuqtasi | `asgi.py` (uvicorn) |
+| Sayt manzili | `https://calories.alwaysdata.net/aislide` |
+| Webhook | `https://calories.alwaysdata.net/aislide/webhook/<WEBHOOK_SECRET>` |
+| Mini App | `https://calories.alwaysdata.net/aislide/app` |
+| Panel → Web → Sites | `calories.alwaysdata.net/aislide`, type **User program** |
 
-## 1. Panelda sayt yaratish (bir marta, qo'lda)
+Sayt buyrug'i (panelda saqlangan):
 
-alwaysdata paneli → **Web → Sites → Add a site**:
+```
+/home/calories/aislide/.venv/bin/python -m uvicorn asgi:app --host $IP --port $PORT --log-level info
+```
+
+Working directory: `aislide`. Panelda saytni o'zgartirsangiz shu ikkisini
+saqlang — aks holda bot ko'tarilmaydi.
+
+## 1. Qayta o'rnatish (masalan, boshqa akkauntda)
+
+Panelda **Web → Sites → Add a site**:
 
 | Maydon | Qiymat |
 |---|---|
-| Addresses | `aislide.calories.alwaysdata.net` (yangi manzil sifatida qo'shiladi) |
+| Addresses | `<akkaunt>.alwaysdata.net/aislide` |
 | Type | **User program** |
-| Command | `cd /home/calories/aislide && .venv/bin/uvicorn asgi:app --host $IP --port $PORT` |
-| Working directory | `/home/calories/aislide` |
+| Command | `/home/<akkaunt>/aislide/.venv/bin/python -m uvicorn asgi:app --host $IP --port $PORT --log-level info` |
+| Working directory | `aislide` |
 
-Saqlagandan keyin manzilni brauzerda oching: `https://<manzil>/health` →
-`OK` chiqishi kerak.
-
-## 2. Webhook'ni ulash
-
-Sayt ishlagach, SSH orqali bir marta:
+So'ng SSH orqali:
 
 ```sh
-cd ~/aislide && sh enable_webhook.sh https://aislide.calories.alwaysdata.net
+cd ~/aislide && sh enable_webhook.sh https://<akkaunt>.alwaysdata.net/aislide
 ```
 
-Skript `.env` ga `PUBLIC_URL` / `WEBAPP_URL` yozadi va Telegram webhook'ini
-o'rnatadi. Shundan keyin botga `/start` yozib tekshirish mumkin.
+Bu `.env` ga `PUBLIC_URL` / `WEBAPP_URL` / `SITE_PREFIX` yozadi va Telegram
+webhook'ini o'rnatadi. `SITE_PREFIX` Mini App sahifasidagi `/api/mini/...`
+yo'llarini prefiks bilan yozish uchun kerak.
 
 ## 3. Render'ni to'xtatish (majburiy)
 
@@ -70,6 +79,13 @@ tail -50 ~/admin/logs/sites/*/*.log      # sayt jurnali (xatolar shu yerda)
 
 ## Ma'lum cheklovlar
 
+- **Free reja 256 MB RAM / 1 GB disk**. Bot bo'sh holatda ~70 MB RAM oladi va
+  sig'adi, lekin akkauntdagi ikkinchi bot (`ovozbot`) bilan birga limitga urilib,
+  jarayonlar `SIGKILL` (signal 9) olishi mumkin. Barqaror ishlash uchun Small
+  reja (1 GB RAM) tavsiya etiladi.
+- **Sovuq start**: sayt 30 daqiqa bo'sh turgach to'xtaydi; keyingi Telegram
+  update'ida uvicorn ~20 soniyada ko'tariladi. Bu vaqtda Telegram `502` oladi va
+  update'ni qayta yuboradi (sinovda 4 urinishdan keyin `200`).
 - **LibreOffice yo'q**: `docx2pdf` ishlamaydi, PDF `pdf_fallback.py` (reportlab)
   orqali yasaladi. Sifatni tekshirib ko'rish kerak.
 - Baza — SQLite (bitta jarayon, shuning uchun xavfsiz). alwaysdata'ning MySQL
