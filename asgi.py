@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from aiogram import Bot
@@ -80,6 +81,13 @@ async def webhook(request: Request) -> Response:
 
 
 async def _install_webhook() -> None:
+    # BOT_OFF fayli jarayonni to'xtatmasdan botni jim qiladi: webhook
+    # o'rnatilmaydi, Telegram update yubormaydi. Boshqa serverda (masalan
+    # Render) bot ishlab turganda bu sayt uning webhook'ini o'g'irlamasligi
+    # uchun kerak. Qaytarish: faylni o'chirish va saytni qayta ishga tushirish.
+    if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "BOT_OFF")):
+        log.warning("BOT_OFF fayli bor — webhook o'rnatilmadi, bot to'xtatilgan.")
+        return
     url = _webhook_url()
     if not url:
         log.warning("PUBLIC_URL yoki WEBHOOK_SECRET yo'q — webhook o'rnatilmadi. "
