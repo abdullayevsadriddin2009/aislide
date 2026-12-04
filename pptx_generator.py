@@ -1467,6 +1467,14 @@ def generate_pptx(topic: str, subject: str, lang: str, design_key: str, slide_co
     buf = io.BytesIO()
     prs.save(buf)
     buf.seek(0)
+    # Keshlangan kesilgan rasmlar keyingi taqdimotgacha xotirada qolmasin:
+    # 256 MB RAM'li serverda har megabayt muhim.
+    _IMG_CACHE.clear()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
     return buf
 
 

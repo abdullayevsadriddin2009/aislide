@@ -18,12 +18,11 @@ import time
 
 # Vision so'rovi uchun rasm kichraytiriladi: 768 px tomoni mazmunni aniqlashga
 # yetadi, lekin token va vaqtni tejaydi (slaydga baribir asl fayl qo'yiladi).
-MAX_SIDE = 768
-JPEG_QUALITY = 78
+MAX_SIDE = 640
+JPEG_QUALITY = 74
 
-# Bir vaqtda yuboriladigan vision so'rovlari: bepul kvota daqiqasiga juda oz
-# so'rovga ruxsat beradi, shuning uchun navbat kichik.
-_GATE = asyncio.Semaphore(2)
+# Bir vaqtda bitta vision so'rovi: kam kvota va 256 MB RAM cheklovi uchun.
+_GATE = asyncio.Semaphore(1)
 
 # Bir xil rasm + mavzu qayta tekshirilmaydi (bitta taqdimotda takroriy
 # nomzodlar ko'p uchraydi).
@@ -80,6 +79,12 @@ def _prepare(path):
     try:
         from PIL import Image, ImageOps
         with Image.open(path) as source:
+            # draft() JPEG'ni to'g'ridan-to'g'ri kichik o'lchamda dekodlaydi:
+            # katta foto 256 MB RAM'li serverda xotirani to'ldirib qo'yardi.
+            try:
+                source.draft("RGB", (MAX_SIDE, MAX_SIDE))
+            except Exception:
+                pass
             source.load()
             try:
                 source = ImageOps.exif_transpose(source)

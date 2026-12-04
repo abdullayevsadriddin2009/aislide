@@ -1,4 +1,5 @@
 import asyncio
+import gc
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.fsm.context import FSMContext
@@ -20,6 +21,21 @@ from docx_generator import generate_docx
 from alphabet import slides_to_new_alphabet, to_new_alphabet
 
 router = Router()
+
+
+def _release_memory():
+    """Bo'sh xotirani OS'ga qaytaradi (Linux/alwaysdata).
+
+    glibc bo'shatilgan bloklarni jarayonda ushlab turadi; katta rasmlar bilan
+    ishlagandan keyin malloc_trim chaqirilmasa RSS o'sib borib 256 MB limitda
+    OOM beradi.
+    """
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 
 def _menu_target(text):
@@ -114,6 +130,18 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
 
     tmpdir = tempfile.mkdtemp(prefix="pptx_imgs_")
     topic_text = str(topic or "").strip()
+
+    # IMAGE_LITE rejimi: real rasm yuklab olmaydi, mavzuga mos generativ vizual
+    # yaratadi. 256 MB RAM cheklovida (alwaysdata free plan) Wikimedia Commons
+    # rasm yuklab olish OOM beradi. Generativ vizual xotira oqimini keskin
+    # kamaytiradi va slaydlarga mavzuga oid rasm qo'yadi.
+    if getattr(config, "IMAGE_LITE", False):
+        paths = []
+        slide_slots = max(1, len([s for s in (slides_content or []) if isinstance(s, dict)]))
+        for index in range(1 + slide_slots):
+            path = _generate_lite_visual(tmpdir, topic_text, index, lang)
+            paths.append(path)
+        return paths
     titles = [str(item.get("title") or "").strip()
               for item in (slides_content or []) if isinstance(item, dict)]
     titles = [title for title in titles if len(title) >= 3]
@@ -303,7 +331,10 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         if url:
             ordered_urls.append(url)
 
-    gate = asyncio.Semaphore(4)
+    # Rasmlar ketma-ket yuklanadi: 256 MB RAM'li serverda ikki foto birga
+    # dekodlansa ham xotira cho'qqisi limitdan oshib ketardi. Ketma-ket rejimda
+    # har bir foto qayta ishlangach xotira OS'ga qaytariladi.
+    gate = asyncio.Semaphore(1)
 
     async def download_one(index, url):
         path = os.path.join(tmpdir, f"img_{index}.jpg")
@@ -322,9 +353,14 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         except Exception as exc:
             print(f"[creation] image download failed/invalid: {exc}", flush=True)
             return None
+        finally:
+            _release_memory()
 
-    downloads = await asyncio.gather(*(download_one(i, u) for i, u in enumerate(ordered_urls)))
-    downloaded = {index: path for index, path in enumerate(downloads) if path}
+    downloaded = {}
+    for index, url in enumerate(ordered_urls):
+        path = await download_one(index, url)
+        if path:
+            downloaded[index] = path
 
     # A photo that failed to download (rate limit, broken file) is replaced by the
     # next unused photo of the topic instead of turning that slide into artwork.
@@ -375,7 +411,10 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         return False
 
     checked_indexes = [index for index in range(1 + slide_slots) if index in downloaded]
-    checked = await asyncio.gather(*(approve(index) for index in checked_indexes)) if checked_indexes else []
+    checked = []
+    for index in checked_indexes:
+        checked.append(await approve(index))
+        _release_memory()
     approved = dict(zip(checked_indexes, checked))
 
     # Rasm qolmagan slaydlar uchun qo'shimcha nomzodlar: bular metadata bo'yicha
@@ -397,7 +436,12 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
                     approved[index] = True
                     return
 
-        await asyncio.gather(*(fill(index) for index in missing))
+        for index in missing:
+            await fill(index)
+            _release_memory()
+    # Yuklash va tekshirish tugadi: PIL keshi va bo'sh obyektlar xotirani
+    # ushlab turmasin.
+    _release_memory()
     fallback_path = None
 
     def fallback_visual():
@@ -447,6 +491,72 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
             path = fallback_visual()
         paths.append(path)
     return paths
+
+
+def _generate_lite_visual(tmpdir, topic_text, index, lang):
+    """Generative lite visual for IMAGE_LITE mode.
+
+    Creates a themed abstract image for each slide without downloading from Wikimedia Commons.
+    Uses different colors per slide so slides in a deck have distinct visuals.
+    """
+    import os, textwrap, random
+    from PIL import Image, ImageDraw, ImageFont
+    try:
+        # Set a seed based on slide index and topic for consistent but different visuals
+        random.seed(f"aislide_lite_{index}_{topic_text[:30]}")
+        width, height = 1600, 900
+        # Use a dark academic color palette
+        bg_colors = [(20, 32, 50), (32, 50, 70), (40, 55, 80), (20, 40, 60), (30, 50, 90)]
+        fg_colors = [(201, 162, 39), (104, 125, 151), (233, 165, 115), (242, 175, 130)]
+        canvas = Image.new("RGB", (width, height), bg_colors[index % len(bg_colors)])
+        draw = ImageDraw.Draw(canvas)
+        # Draw decorative elements
+        n_elements = 3 + (index % 4)
+        for _ in range(n_elements):
+            x1 = random.randint(100, 700)
+            y1 = random.randint(-300, 300)
+            x2 = random.randint(900, 1500)
+            y2 = random.randint(600, 1200)
+            color = fg_colors[index % len(fg_colors)]
+            draw.ellipse((x1, y1, x2, y2 + random.randint(0, 100)), outline=color, width=random.randint(2, 8))
+        # Draw a rounded rect like the original fallback
+        draw.rounded_rectangle((80, 90, width - 80, height - 90), radius=38, outline=fg_colors[0], width=4)
+        # Add topic text
+        try:
+            font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+            title_font = ImageFont.truetype(font_path, 50)
+            label_font = ImageFont.truetype(font_path, 24)
+        except Exception:
+            title_font = label_font = ImageFont.load_default()
+        title = topic_text or "Presentation"
+        # Different position per slide
+        positions = [150, 200, 250, 300, 350]
+        y = positions[min(index, 4)]
+        lines = textwrap.wrap(title, width=40)[:3]
+        for line in lines:
+            draw.text((150, y), line, font=title_font, fill=(255, 255, 255), stroke_width=1)
+            y += 70
+        # Add slide label
+        labels = {
+            "uz": "SLIDE", "ru": "СЛАЙД", "en": "SLIDE",
+            "tr": "SLAYF", "de": "FOLIE", "fr": "DIAPORAMA",
+        }
+        slide_label = labels.get(str(lang).lower(), "SLIDE") + " " + str(index + 1)
+        draw.text((150, height - 80), slide_label,
+                   font=label_font, fill=fg_colors[0])
+        path = os.path.join(tmpdir, f"lite_img_{index}.jpg")
+        canvas.save(path, "JPEG", quality=85)
+        return path
+    except Exception as exc:
+        print(f"[creation] lite visual generation failed: {exc}", flush=True)
+        # Fallback to a minimal image
+        try:
+            path = os.path.join(tmpdir, f"lite_img_{index}_fallback.jpg")
+            canvas = Image.new("RGB", (400, 300), (20, 32, 50))
+            canvas.save(path, "JPEG", quality=85)
+            return path
+        except Exception:
+            return None
 
 async def _lang(uid):
     u = await db.get_user(uid)
@@ -1192,6 +1302,8 @@ async def _perform_confirm(call: CallbackQuery, state: FSMContext, ctx):
                 shutil.rmtree(__import__("pathlib").Path(img_paths[0]).parent, ignore_errors=True)
             except Exception:
                 pass
+        # PPTX tayyor: rasm keshi va oraliq obyektlar xotirani egallab qolmasin.
+        _release_memory()
 
         prefix = t("fname_slide", language_code)
         pptx_bytes = buf.read()
@@ -1388,3 +1500,4 @@ async def _perform_essay_go(call: CallbackQuery, state: FSMContext, ctx):
         if saved or file_url:
             await db.set_order_file(order_id, saved, doc.filename, file_url)
     await state.clear()
+

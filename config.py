@@ -63,8 +63,16 @@ IMAGE_COLLECT_BUDGET = int(os.getenv("IMAGE_COLLECT_BUDGET", "120"))
 
 # Taqdimotlarga rasm qo'shish. Standart holatda yoqilgan: rasmlar Wikimedia
 # Commons'dan (bepul, API kalitsiz) slayd sarlavhasiga mosligi tekshirilib olinadi.
-# Butunlay o'chirish uchun: SLIDE_IMAGES=0
-SLIDE_IMAGES = os.getenv("SLIDE_IMAGES", "1").strip().lower() in ("1", "true", "yes", "on")
+# SLIDE_IMAGES=1 — haqiqiy Wikimedia Commons rasmlar (standart)
+# SLIDE_IMAGES=0 — generativ vizual (rasmsiz dizayn vizualari, Chegadaq oqimi kam)
+# SLIDE_IMAGES=-1 — toliq rasm yo'q, faqat dizayn kodlari (minimal oqim)
+SLIDE_IMAGES = int(os.getenv("SLIDE_IMAGES", "1").strip())
+IMAGE_LITE = os.getenv("IMAGE_LITE", "0").strip().lower() in ("1", "true", "yes", "on")
+# Slaydga qo'yiladigan rasmning eng katta tomoni (piksel). Wikimedia'dan
+# kelgan 6000px foto xotirada 100 MB dan ko'p egallaydi va 256 MB RAM'li
+# alwaysdata bepul tarifida OOM beradi. 1600px slayd uchun to'liq yetarli,
+# fayl hajmi va xotira oqimi esa bir necha barobar kamayadi.
+IMAGE_MAX_SIDE = int(os.getenv("IMAGE_MAX_SIDE", "1280"))
 
 # ===== Proxy =====
 PROXY_URL = os.getenv("PROXY_URL", "")

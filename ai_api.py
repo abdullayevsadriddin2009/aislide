@@ -21,7 +21,7 @@ from collections import Counter
 from dotenv import load_dotenv
 load_dotenv()
 from config import (AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT,
-                    DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET)
+                    DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET, IMAGE_MAX_SIDE)
 
 LAST_ERROR = "hali sinanmadi"
 
@@ -3325,15 +3325,33 @@ async def download_image(url, save_path):
                     if resp.status != 200:
                         return False
                     content_type = str(resp.headers.get("Content-Type", "")).lower()
-                    raw = await resp.read()
+                    # Oqim bilan o'qiymiz: Wikimedia ba'zan 20-40 MB fayl beradi
+                    # va uni butunlay xotiraga olib 256 MB RAM'da OOM bo'lardi.
+                    raw_limit = 8 * 1024 * 1024
+                    chunks, size = [], 0
+                    async for chunk in resp.content.iter_chunked(64 * 1024):
+                        size += len(chunk)
+                        if size > raw_limit:
+                            chunks = []
+                            break
+                        chunks.append(chunk)
+                    raw = b"".join(chunks)
                     break
         if not raw:
             return False
-        if len(raw) > 20 * 1024 * 1024:
-            return False
         if content_type and not content_type.startswith("image/"):
             return False
+        max_side = max(640, int(IMAGE_MAX_SIDE or 1280))
         with Image.open(io.BytesIO(raw)) as source:
+            # draft() JPEG'ni dekodlash paytida kichraytiradi. So'ralgan o'lcham
+            # "hech bo'lmasa shuncha" degani: kattaroq so'ralsa PIL hech narsa
+            # qilmaydi va 1920px foto to'liq xotiraga tushadi (bir rasmda
+            # ~30 MB). Shuning uchun yarmini so'raymiz — natija ~960px bo'ladi,
+            # bu slayd uchun yetarli va xotira cho'qqisini keskin tushiradi.
+            try:
+                source.draft("RGB", (max(512, max_side // 2), max(512, max_side // 2)))
+            except Exception:
+                pass
             source.load()
             image = ImageOps.exif_transpose(source).convert("RGB")
             if image.width < 240 or image.height < 160:
@@ -3344,7 +3362,11 @@ async def download_image(url, save_path):
             if colours is not None and len(colours) < 16:
                 _log(f"Image rejected as blank: {url}")
                 return False
-            image.save(save_path, format="JPEG", quality=88, optimize=True)
+            # Slayd uchun ortiqcha piksellar foydasiz: kichraytirilgan fayl
+            # keyin vision tekshiruvida ham, PPTX yig'ishda ham kam xotira oladi.
+            if max(image.size) > max_side:
+                image.thumbnail((max_side, max_side), Image.LANCZOS)
+            image.save(save_path, format="JPEG", quality=82, optimize=True)
         # Keep the attribution next to the file so the deck can print it.
         credit = image_credit(url)
         if credit:

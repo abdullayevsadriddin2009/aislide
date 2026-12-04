@@ -953,9 +953,14 @@ async def _generate(job_id):
             if config.SLIDE_IMAGES:
                 try:
                     from handlers.creation import _collect_images
-                    images = await _collect_images(
-                        generation_topic, slides_content,
-                        total=slide_image_total(len(slides_content)), lang=lang)
+                    # Rasmlar bosqichiga alohida chegara: Commons sekinlashsa
+                    # Mini App job abadiy «rasm yuklanmoqda»da qolmasin.
+                    img_budget = max(10, int(getattr(config, "IMAGE_COLLECT_BUDGET", 120)))
+                    images = await asyncio.wait_for(
+                        _collect_images(
+                            generation_topic, slides_content,
+                            total=slide_image_total(len(slides_content)), lang=lang),
+                        timeout=img_budget)
                 except Exception:
                     images = []
             job["stage"] = "building"
@@ -973,6 +978,13 @@ async def _generate(job_id):
                 except Exception:
                     pass
             content, ext = buffer.read(), "pptx"
+            # Rasm bilan ishlash tugadi: xotirani OS'ga qaytaramiz (alwaysdata
+            # 256 MB limitida bu muhim).
+            try:
+                from handlers.creation import _release_memory
+                _release_memory()
+            except Exception:
+                pass
             if fmt == "pdf":
                 # Taqdimot PDF tanlangan bo'lsa, PDF bo'lib tushadi (bot bilan bir xil).
                 job["stage"] = "convert"
