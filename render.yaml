@@ -4,7 +4,11 @@ services:
     name: ai-slide-bot
     runtime: python
     plan: free                    # doimiy ishlashi uchun: starter ($7/oy) yoki free + UptimeRobot
-    region: frankfurt
+    # Singapore va Frankfurt IP'lari Gemini tomonidan «User location is not
+    # supported» bilan bloklanadi (2026-12, forumda tasdiqlangan): Oregon'da
+    # Google kalitlari ishlaydi. Region keyin o'zgartirilmaydi — yangi servis
+    # shu fayldan ochilsa, oregon'da bo'ladi.
+    region: oregon
     # Linux (Render) uchun LibreOffice o'rnatiladi — PDF yaratish uchun zarur!
     buildCommand: apt-get update && apt-get install -y libreoffice && pip install -r requirements.txt
     startCommand: python run.py
