@@ -1,7 +1,8 @@
 # Render.com avtomatik konfiguratsiya
 services:
   - type: web
-    name: ai-slide-bot
+    # Nom global noyob: «ai-slide-bot» allaqachon band bo'lishi mumkin.
+    name: aislide-oregon
     runtime: python
     plan: free                    # doimiy ishlashi uchun: starter ($7/oy) yoki free + UptimeRobot
     # Singapore va Frankfurt IP'lari Gemini tomonidan «User location is not
