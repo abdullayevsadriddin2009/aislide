@@ -100,17 +100,38 @@ def _slide_design_prompt(lang):
     }
     return prompts.get(lang, prompts["en"])
 
-async def _collect_images(topic, slides_content, total=5, lang="uz"):
+async def _collect_images(topic, slides_content, total=5, lang="uz", budget=120):
     """Download one distinct topic-matched photo per slide, cover included.
 
     Each slide title is searched on its own and the topic is searched as a wider
     pool, so a deck of six slides gets six different photos instead of the same two
     repeated. The returned list starts with the cover photo, then one photo per
     body slide in slide order; ``generate_pptx`` maps it by position.
+
+    ``budget`` — butun rasm bosqichiga berilgan sekundlar. Ilgari bu bosqich
+    tashqi ``wait_for`` bilan butunlay to'xtatilardi va taqdimot umuman rasmsiz
+    qolardi; endi har bir qadam vaqt bilan cheklanadi va topilgan rasmlar
+    saqlanib qoladi.
     """
-    import tempfile, os, textwrap, asyncio, re
+    import tempfile, os, textwrap, asyncio, re, time as _time
     from PIL import Image, ImageDraw, ImageFont
     from urllib.parse import unquote
+
+    deadline = _time.monotonic() + max(20.0, float(budget or 120) - 20.0)
+
+    def time_left():
+        return max(0.0, deadline - _time.monotonic())
+
+    async def bounded(awaitable, label, default=None, share=0.5):
+        """Sekundlar bilan cheklangan kutish: xato/uzilishda zaxira qiymat."""
+        limit = max(1.0, time_left() * float(share))
+        try:
+            return await asyncio.wait_for(awaitable, timeout=limit)
+        except asyncio.TimeoutError:
+            print(f"[creation] {label}: {round(limit, 1)}s da to'xtatildi", flush=True)
+        except Exception as exc:
+            print(f"[creation] {label}: {type(exc).__name__}: {str(exc)[:80]}", flush=True)
+        return default
 
     tmpdir = tempfile.mkdtemp(prefix="pptx_imgs_")
     topic_text = str(topic or "").strip()
@@ -177,10 +198,11 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
 
     # The subject first: the article's own lead image and a pool of its pictures,
     # then one group of pictures per slide title.
-    cover_urls, *pool_groups = await asyncio.gather(
+    first_wave = await bounded(asyncio.gather(
         search(topic_text, keywords[0], 5, use_wiki=True),
         *(search(term, term, 10) for term in topic_terms[:4]),
-    )
+    ), "mavzu qidiruvi", ([], [], [], [], []), share=0.55)
+    cover_urls, *pool_groups = (list(first_wave) + [[]] * 5)[:5]
     topic_pool = sorted(dict.fromkeys(url for group in pool_groups for url in (group or [])),
                         key=grade_rank)
     # Har bir slayd uchun sarlavhadan tashqari uning asosiy entitetlari ham
@@ -188,13 +210,9 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
     # topmaydi, Wikipedia taklif qilgan aniq nom esa mavzuning obyektiga olib
     # boradi. Nomlar tarjima qilinmaydi — foydalanuvchi tilidagi Vikipediya
     # bergan nomlar ishlatiladi.
-    try:
-        guesses = await asyncio.gather(
-            *(related_keywords(title, lang, limit=4) for title in titles),
-            return_exceptions=True)
-    except Exception as exc:
-        print(f"[creation] entitet qidiruvi ishlamadi: {exc}", flush=True)
-        guesses = []
+    guesses = await bounded(asyncio.gather(
+        *(related_keywords(title, lang, limit=4) for title in titles),
+        return_exceptions=True), "entitet qidiruvi", [], share=0.25)
     used_terms = {str(query).casefold() for query in queries}
     entity_budget = 12
     slide_terms = []
@@ -215,7 +233,10 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         slide_terms.append(terms)
 
     flat_searches = [search(term, term, 6) for terms in slide_terms for term in terms]
-    flat_results = await asyncio.gather(*flat_searches) if flat_searches else []
+    flat_results = await bounded(asyncio.gather(*flat_searches), "slayd qidiruvi", [],
+                                 share=0.6) if flat_searches else []
+    if not isinstance(flat_results, list) or len(flat_results) != len(flat_searches):
+        flat_results = [[] for _ in flat_searches]
     groups, cursor = [], 0
     for terms in slide_terms:
         merged = []
@@ -323,7 +344,11 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
             print(f"[creation] image download failed/invalid: {exc}", flush=True)
             return None
 
-    downloads = await asyncio.gather(*(download_one(i, u) for i, u in enumerate(ordered_urls)))
+    downloads = await bounded(
+        asyncio.gather(*(download_one(i, u) for i, u in enumerate(ordered_urls))),
+        "rasm yuklash", [], share=0.85)
+    if not isinstance(downloads, list) or len(downloads) != len(ordered_urls):
+        downloads = [None] * len(ordered_urls)
     downloaded = {index: path for index, path in enumerate(downloads) if path}
 
     # A photo that failed to download (rate limit, broken file) is replaced by the
@@ -351,6 +376,12 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         verify_image = image_verify.verify
     except Exception as exc:
         print(f"[creation] vision tekshiruvi yuklanmadi: {exc}", flush=True)
+        verify_image = None
+    if verify_image is not None and time_left() < 25:
+        # Vaqt tugagan bo'lsa, har bir rasm uchun AI so'rovi (va uning limiti)
+        # behuda sarflanadi: yuklab olingan rasmlar o'zi qo'yiladi.
+        print("[creation] vision tekshiruviga vaqt yetmadi — rasmlar o'zi qo'yiladi",
+              flush=True)
         verify_image = None
     labels = [topic_text] + list(titles[:slide_slots])
 
@@ -1150,21 +1181,19 @@ async def _perform_confirm(call: CallbackQuery, state: FSMContext, ctx):
             # Commons 429 berganda qidiruv cheksiz cho'zilib, fayl umuman
             # chiqmasdi: rasm bosqichiga alohida byudjet qo'yiladi.
             ctx["stage"] = "images"
-            img_budget = max(10, int(getattr(config, "IMAGE_COLLECT_BUDGET", 120)))
+            img_budget = max(30, int(getattr(config, "IMAGE_COLLECT_BUDGET", 150)))
             try:
                 # One photo per body slide keeps every layout on-topic; the download
                 # budget is still capped so generation stays fast.
                 image_total = slide_image_total(len(slides_content))
-                img_paths = await asyncio.wait_for(
-                    _collect_images(generation_topic, slides_content,
-                                    total=image_total, lang=language_code),
-                    timeout=img_budget)
-            except asyncio.TimeoutError:
-                print(f"[creation] rasm qidiruvi {img_budget}s da to'xtatildi — "
-                      "slaydlar rasmsiz davom etadi", flush=True)
-                img_paths = []
+                img_paths = await _collect_images(generation_topic, slides_content,
+                                                   total=image_total, lang=language_code,
+                                                   budget=img_budget)
+                print(f"[creation] rasmlar: {len(img_paths or [])} ta "
+                      f"(budjet {img_budget}s)", flush=True)
             except Exception as e:
-                print(f"[creation] Image download error: {e}", flush=True)
+                print(f"[creation] Image download error: {type(e).__name__}: {e}",
+                      flush=True)
                 img_paths = []
             ctx["stage"] = "file"
             

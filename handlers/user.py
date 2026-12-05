@@ -655,14 +655,26 @@ async def topup_check_photo(message: Message, state: FSMContext):
     check_id = await db.add_check(message.from_user.id, amount, photo_id)
     await state.clear()
     await message.answer(t("check_sent", lang))
+    # Admin xabari jimgina yo'qolmasin: xato logga yoziladi, surat
+    # yuborilmasa — matn bilan, u ham bo'lmasa qayta uriniladi.
     try:
         admin_lang = await _lang(config.ADMIN_ID)
-        await message.bot.send_photo(config.ADMIN_ID, photo_id,
-            caption=t("adm_check_caption", admin_lang, cid=check_id, uid=message.from_user.id, amount=amount) +
-                    f"\n@{message.from_user.username or '-'}",
-            reply_markup=check_review_kb(check_id, admin_lang))
-    except Exception:
-        pass
+        caption = (t("adm_check_caption", admin_lang, cid=check_id,
+                     uid=message.from_user.id, amount=amount)
+                   + f"\n@{message.from_user.username or '-'}")
+        try:
+            await message.bot.send_photo(config.ADMIN_ID, photo_id,
+                caption=caption, reply_markup=check_review_kb(check_id, admin_lang))
+        except Exception as photo_exc:
+            print(f"[topup] admin surati yuborilmadi: {type(photo_exc).__name__}: "
+                  f"{str(photo_exc)[:120]}", flush=True)
+            await message.bot.send_message(config.ADMIN_ID,
+                f"{caption}\n🖼 rasm: {photo_id}",
+                reply_markup=check_review_kb(check_id, admin_lang))
+    except Exception as exc:
+        print(f"[topup] admin xabari yuborilmadi: {type(exc).__name__}: "
+              f"{str(exc)[:160]} | admin={config.ADMIN_ID} cid={check_id}",
+              flush=True)
 
 # ===== Callbacklar =====
 @router.callback_query(F.data == "subs")
