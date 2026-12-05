@@ -2263,8 +2263,15 @@ _IMAGE_BLOCKED_TITLE_WORDS = (
 
 
 def _image_title_usable(title):
-    """Reject file titles that are never a useful presentation photo."""
-    low = str(title or "").casefold()
+    """Reject file titles that are never a useful presentation photo.
+
+    Faqat fayl nomi tekshiriladi: ilgari butun URL tekshirilardi va
+    ``upload.wikimedia.org`` manzilidagi «wikimedia» so'zi Wikipedia'ning
+    maqola asosiy rasmlarini ham (eng ishonchli manbani) rad etardi.
+    """
+    from urllib.parse import unquote
+    name = str(title or "").split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    low = unquote(name).casefold()
     return not any(word in low for word in _IMAGE_BLOCKED_TITLE_WORDS)
 
 
@@ -2524,9 +2531,12 @@ COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 # bilan javob beradi (logda "Commons search HTTP 429" shundan). So'rovlar kichik
 # navbatga qo'yiladi, orasida qisqa tanaffus bo'ladi va 429 da kutib qayta
 # uriniladi — aks holda rasmlar umuman topilmay, slaydlar bo'sh qoladi.
-_COMMONS_GATE = asyncio.Semaphore(3)
+# Bitta vaqtda bitta so'rov va uzunroq tanaffus: 3 ta parallel so'rovda
+# Wikimedia 429 qaytarib, butun taqdimot rasmsiz qolgan edi (logda
+# "Commons search HTTP 429" o'nlab marta).
+_COMMONS_GATE = asyncio.Semaphore(1)
 _COMMONS_STATE = {"at": 0.0}
-_COMMONS_GAP = 0.15
+_COMMONS_GAP = 0.35
 
 
 async def _commons_json(params, attempts=3, total=15):

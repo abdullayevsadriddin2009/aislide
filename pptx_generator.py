@@ -402,10 +402,8 @@ def _photo(slide, th, lang, x, y, w, h, source=None, circle=False, rounded=False
     if pic is None:
         kind = MSO_SHAPE.OVAL if circle else (MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE)
         _shape(slide, x, y, w, h, th.get("soft", th["panel"]), kind=kind)
-        if label and w >= 1.15:
-            _text(slide, x + 0.1, y + h / 2 - 0.16, max(0.6, w - 0.2), 0.32, UI[lang]["image_label"],
-                  size=9, color=th.get("secondary", th["text"]), bold=True,
-                  align=PP_ALIGN.CENTER, margin=0)
+        # Rasm topilmasa bo'sh joyda «RASM UCHUN JOY» degan yozuv qoldirilmaydi:
+        # slaydda ko'rinadigan bo'sh yorliq tayyor bo'lmagan ish taassurotini beradi.
     if frame:
         kind = MSO_SHAPE.OVAL if circle else (MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE)
         _outline(slide, kind, x, y, w, h, frame, 1.6)

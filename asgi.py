@@ -64,6 +64,11 @@ async def webhook(request: Request) -> Response:
     secret = request.path_params.get("secret", "")
     if not config.WEBHOOK_SECRET or secret != config.WEBHOOK_SECRET:
         return Response(status_code=403)
+    if bot is None or dp is None:
+        # Jarayon hali ishga tushmagan (restart payti). Update'ni 200 bilan
+        # «qabul qilindi» deb yo'qotmaymiz: 503 bilan javob berilsa Telegram
+        # uni qayta yuboradi va foydalanuvchi bosgan /start yo'qolmaydi.
+        return Response(status_code=503)
     try:
         payload = await request.json()
     except Exception:

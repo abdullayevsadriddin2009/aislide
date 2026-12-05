@@ -439,6 +439,8 @@ async def _collect_images(topic, slides_content, total=5, lang="uz"):
         for index in missing:
             await fill(index)
             _release_memory()
+    ready = sum(1 for ok in approved.values() if ok)
+    print(f"[creation] rasm tayyor: {ready}/{1 + slide_slots} slayd uchun", flush=True)
     # Yuklash va tekshirish tugadi: PIL keshi va bo'sh obyektlar xotirani
     # ushlab turmasin.
     _release_memory()

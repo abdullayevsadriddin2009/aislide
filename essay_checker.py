@@ -389,6 +389,42 @@ def word_count(text):
 _OCR_LINE_BREAK_RE = re.compile(r"(?<=[^\W\d_])-\s*\n\s*(?=[^\W\d_])", re.UNICODE)
 
 
+# Blank/shakl yozuvlari va suratga tushgan begona yozuvlar esse matni emas,
+# lekin OCR ularni o'qib yuborsa so'z soni shishadi va baho buziladi.
+_FORM_LINE_RE = re.compile(
+    r"^\s*(?:es+[sse]*\s+namunasi|esse|insho|ism\s*[-\u2013\u2014]?\s*familiya\w*|"
+    r"familiya|ball|baho|variant|\d+\s*[-\u2013\u2014]?\s*variant|sana|sinf|guruh|"
+    r"o[\u2018'\u02bb]quv\s+yili|maktab|o[\u2018'\u02bb]qituvchi)\s*[:.\-\u2013\u2014]?\s*$",
+    re.IGNORECASE)
+_CAMERA_MARK_RE = re.compile(r"^\s*[a-z]?\s*x\s*\d+[a-z]?\s*$", re.IGNORECASE)
+# Davom so'rovi (_CONTINUE_PROMPT) matniga model ba'zan o'z ko'rsatmasini
+# qaytarib yozadi: «Yuqoridagi matnni davom ettirish uchun...», «SHU JOYDAN
+# davom etib...». Bunday qator esse matni emas — u so'z sonini shishirib,
+# «izchillik» va «mantiq» bandlarini buzardi.
+_ECHO_LINE_RE = re.compile(
+    r"^\s*(yuqoridagi\s+matnni|sahifadagi\s+matn\s+to|shu\s+joydan\s+davom|"
+    r"hozir\s+yozilgan\s+matnning\s+oxiri|faqat\s+davomini\s+yozing|"
+    r"qolgan\s+barcha\s+matnni|avval\s+yozilganini\s+takrorlamang|"
+    r"rasmda\s+qolgan\s+matnni|quyida\s+hozir\s+yozilgan)",
+    re.IGNORECASE)
+
+
+def strip_form_artifacts(text):
+    """OCR o'qigan blank sarlavhalari va begona yozuvlarni olib tashlaydi.
+
+    «ESSE NAMUNASI», «ISM-FAMILIYA», «BALL», «9-variant» va kamera suv belgisi
+    kabi qatorlar esse matniga kirmaydi: ular so'z sonini shishirib, hajm
+    bandini noto'g'ri baholardi.
+    """
+    kept = []
+    for line in str(text or "").split("\n"):
+        stripped = line.strip()
+        if stripped and (_FORM_LINE_RE.match(stripped) or _CAMERA_MARK_RE.match(stripped)):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def clean_ocr_text(text):
     """OCR natijasidagi qator oxiri chiziqchalarini birlashtiradi.
 
@@ -401,7 +437,9 @@ def clean_ocr_text(text):
         if updated == value:
             break
         value = updated
-    return value
+    lines = [line for line in value.split("\n")
+             if not _ECHO_LINE_RE.match(line.strip())]
+    return "\n".join(lines)
 
 
 # AI «sections» ni ko'p hollarda false qilib qo'yardi: yaxshi yozilgan esse
@@ -623,14 +661,21 @@ def _gate(name, limit):
 
 # ===== Rasmdan matn (OCR) — Gemini vision =====
 OCR_PROMPT = (
-    "Bu rasmda qo'lyozma yoki bosma matn (o'quvchi daftari yoki varaq) bor. "
-    "Sahifadagi BARCHA matnni to'liq va tartib bilan yozib bering.\n"
+    "Bu rasmda o'quvchining qo'lyozma esse/insho matni (daftar yoki varaq) bor. "
+    "Sahifadagi BARCHA qo'lyozma matnni to'liq va tartib bilan yozib bering.\n"
     "- Matn o'zbek lotin yoki kirill alifbosida qo'lda yozilgan bo'lishi mumkin. "
     "Qaysi alifboda yozilgan bo'lsa, o'sha alifbodagi harflarni aniq saqlang: lotinda "
     "o', g', sh, ch, ng harflari va apostroflar (o', g'), kirillda ў, қ, ғ, ҳ, "
     "ш, ч, нг harflari. Hech bir harfni tushirib qoldirmang va alifboni almashtirmang.\n"
-    "- Daftar chizig'iga yozilgan mayda harflarni ham o'qing; qator chetidagi, "
-    "sarlavha va sana kabi yozuvlarni ham qo'shing.\n"
+    "- Daftar chizig'iga yozilgan mayda harflarni ham o'qing; o'quvchi qo'lda "
+    "yozgan sarlavha, sana va imzoni ham qo'shing.\n"
+    "- FAQAT o'quvchining esse matnini yozing. Bosma blank va shakl yozuvlarini "
+    "yozmang: «ESSE NAMUNASI», «ESSE», «KIRISH» kabi bosma sarlavhalar, "
+    "«ISM-FAMILIYA», «BALL», «VARIANT», sahifa raqami, blankdagi bosma namuna "
+    "matni va ko'rsatmalar hisobotga kirmaydi.\n"
+    "- Rasmda varaqdan tashqari narsalar bo'lsa (stol, gilam, qo'l, plastik "
+    "paket, boshqa varaq, kitob, telefon), ularni va kamera/ilova suv belgisini "
+    "(masalan «R X8d») yozmang.\n"
     "- Agar rasmda ochilgan daftar (ikki sahifa yonma-yon) yoki gazeta uslubidagi "
     "ustunlar bo'lsa, avval chap sahifa/ustunni to'liq, keyin o'ng sahifa/ustunni "
     "yozing. Qatorni o'rtadagi buklama yoki ustunlar orasidan birlashtirmang: "
@@ -660,8 +705,10 @@ _CONTINUE_PROMPT = (
 # Uzun va qat'iy ko'rsatmali so'rovga model ba'zan bo'sh javob beradi. Oxirgi
 # chora sifatida oddiy, qisqa so'rov yuboriladi: «hammasini yozib ber».
 SIMPLE_OCR_PROMPT = (
-    "Bu rasmda qo'lyozma matn bor. Rasmdagi barcha so'zlarni yuqoridan pastga, "
-    "qator tartibida so'zma-so'z yozib bering. Faqat matnni qaytaring."
+    "Bu rasmda qo'lyozma esse matni bor. Faqat qo'lyozma matnning so'zlarini "
+    "yuqoridan pastga, qator tartibida so'zma-so'z yozib bering. Bosma blank "
+    "yozuvlarini, boshqa varaqlarni va atrofdagi narsalarni yozmang. "
+    "Faqat matnni qaytaring."
 )
 
 
@@ -779,8 +826,20 @@ def _vision_fail(row, model, status, body):
         key_level = True
     elif status == 429:
         minute = ("perminute" in low or "per minute" in low or "per_minute" in low)
-        seconds = 90 if minute else (1800 if ("quota" in low or "billing" in low) else 90)
-        reason = "bepul kvota tugagan" if seconds > 100 else "so'rov limiti"
+        if minute:
+            seconds, reason = 90, "so'rov limiti"
+        elif "quota" in low or "billing" in low:
+            # «You exceeded your current quota» — bepul (loyiha) kvotasi tugagan:
+            # Google o'sha kalitning BARCHA modellariga bir xil 429 qaytaradi
+            # (logda shunday: 8 model navbatma-navbat 429 olgan). Ilgari faqat
+            # bitta model 30 daqiqaga chetlatilardi va sahifa byudjeti (8 so'rov)
+            # o'lik kalitning modellariga ketib, ishlaydigan boshqa kalitlar
+            # umuman sinalmasdi — foydalanuvchi «limit tugadi, oqilmayapdi» deb
+            # ko'rardi, «/testapi» esa boshqa kalitlarda «ishlaydi» derdi.
+            seconds, reason = 1800, "bepul kvota tugagan"
+            key_level = "current quota" in low
+        else:
+            seconds, reason = 90, "so'rov limiti"
     elif status in (404, 410) or "no longer available" in low:
         seconds, reason = 6 * 3600, "model mavjud emas"
     elif status in (400, 401, 403):
@@ -817,6 +876,18 @@ def clear_soft_vision_skips():
             continue
         if 0 < until - now <= 300:
             _VISION_SKIP.pop(key, None)
+
+
+def clear_vision_skips():
+    """Barcha rasm chetlatishlarini tozalaydi (admin «/testapi» dan keyin).
+
+    Admin kalit qo'shganda yoki balansni to'ldirganda eski 30 daqiqalik /
+    6 soatlik chetlatishlar qolib, esse tekshiruvi «limit tugadi» deb ishlamay
+    qolardi. Testdan keyin barcha chetlatishlar tozalanadi va tekshiruv darhol
+    haqiqiy holat bilan boshlanadi.
+    """
+    _VISION_SKIP.clear()
+    _VISION_ROW_SKIP.clear()
 
 
 async def _vision_post(url, payload, total=90):
@@ -962,6 +1033,10 @@ def _join_continuation(head, tail):
         return tail
     if not tail:
         return head
+    # Model ba'zan davom so'roviga matnni BOSHIDAN qayta yozadi. Shunda
+    # takrorlangan matn «izchillik» xatosi bo'lib ko'rinadi va ball tushadi.
+    if len(tail) > len(head) and tail.startswith(head[:min(len(head), 80)]):
+        return tail
     overlap = 0
     for size in range(min(len(tail), 240), 0, -1):
         if head.endswith(tail[:size]):
@@ -1037,6 +1112,29 @@ async def _read_full_page(row, model, data, mime, prompt, kind="google",
                     break
         if not switched:
             break
+    # Model javobni «tugadi» deb belgilab, matnning oxirini yozmay qo'yishi
+    # mumkin: gap yarim qoladi va so'z soni kam chiqadi. Oxirgi belgi tinish
+    # belgisi bo'lmasa, davomini bir-ikki marta so'raymiz.
+    extra_rounds = 0
+    # Faqat harf bilan tugagan matn «yarim qolgan» bo'lishi mumkin: raqam yoki
+    # tinish belgisi bilan tugagan matn tugallangan. Aks holda «Sinov vaqti
+    # 05:21:44» kabi oxirgi qator davom so'roviga sabab bo'lib, model butun
+    # matnni qaytadan yozardi (30 so'zli esse 73 so'z bo'lib, bahosi buzilardi).
+    while (text and rounds == 0 and extra_rounds < 2 and word_count(text) >= 20
+           and str(text).rstrip()[-1:].isalpha()):
+        extra_rounds += 1
+        tail_prompt = (f"{prompt}\n\n{_CONTINUE_PROMPT}\n\n"
+                       f"HOZIR YOZILGAN MATNNING OXIRI:\n{text[-1200:]}")
+        extra, _trunc, more = await _page_call(row, model, kind, data, mime,
+                                               tail_prompt)
+        served_any = served_any or more
+        if not (more and extra):
+            break
+        joined = _join_continuation(text, extra)
+        if word_count(joined) <= word_count(text):
+            break
+        text = joined
+        print(f"[check] OCR davomi qo'shildi: {word_count(text)} so'z", flush=True)
     return text, served_any
 
 
@@ -1048,6 +1146,39 @@ def _strip_struck(text):
     """Matndan chizilgan (bekor qilingan) bo'laklarni olib tashlaydi."""
     cleaned = _STRUCK_RE.sub(" ", str(text or ""))
     return re.sub(r"[ \t]+", " ", cleaned).strip()
+
+
+def _looks_reversed(text):
+    """Matn teskari tartibda yozilganmi: xulosa belgilari boshida ko'p.
+
+    Yon yotgan yoki teskari varaqda model qatorlarni varaqning pastidan
+    yuqorisiga qarab o'qiydi: xulosa matni boshida, kirish esa oxirida
+    ko'rinadi. Bunday matn «qismlar» va «mantiq» bandlarini buzardi.
+    """
+    chunks = [chunk for chunk in re.split(r"\n\s*\n", str(text or ""))
+              if chunk.strip()]
+    if len(chunks) < 3:
+        # Model teskari varaqni bitta xatbosh qilib yozishi mumkin: shunda
+        # xatboshilar o'rniga gaplar tartibini tekshiramiz.
+        chunks = [part for part in _SENTENCE_SPLIT_RE.split(str(text or ""))
+                  if part.strip()]
+    if len(chunks) < 3:
+        return False
+    edge = max(1, len(chunks) // 3)
+    head = len(_XULOSA_MARKERS.findall(" ".join(chunks[:edge])))
+    tail = len(_XULOSA_MARKERS.findall(" ".join(chunks[-edge:])))
+    return head > tail
+
+
+def _unreverse(text):
+    """Teskari tartibdagi xatboshilarni (yoki gaplarni) to'g'rilaydi."""
+    chunks = [chunk.strip() for chunk in re.split(r"\n\s*\n", str(text or ""))
+              if chunk.strip()]
+    if len(chunks) >= 3:
+        return "\n\n".join(reversed(chunks))
+    parts = [part.strip() for part in _SENTENCE_SPLIT_RE.split(str(text or ""))
+             if part.strip()]
+    return " ".join(reversed(parts)) if parts else str(text or "")
 
 
 def split_page(data):
@@ -1244,12 +1375,22 @@ def _vision_rows():
     google, other = [], []
     try:
         for item in ai_pool.keys(active_only=True):
-            provider = str(item.get("provider") or "")
-            base = str(item.get("base_url") or "")
+            # `ai_pool.keys` bazadagi qatorlarni qaytaradi: ularda `label` bor,
+            # `name` esa yo'q. `name` bo'lmasa uchta Google kalitning hammasi
+            # bitta «None» nomi ostida birlashadi va bitta kalitning 429
+            # chetlatishi qolgan ISHLAY DIGAN kalitlarning ayni shu modellarini
+            # ham chetlatadi (logda «⏭ None / gemini-3.5-flash» — shu edi).
+            # Natijada esse «limit tugadi, oqilmayapdi» bo'lardi, «/testapi» esa
+            # `runtime_apis` bilan ishlagani uchun «ishlaydi» derdi.
+            row = dict(item)
+            row["name"] = str(item.get("label") or item.get("name")
+                               or f"AI {item.get('id') or ''}").strip()
+            provider = str(row.get("provider") or "")
+            base = str(row.get("base_url") or "")
             if provider == "google" or "generativelanguage" in base:
-                google.append(item)
+                google.append(row)
             elif provider in CHAT_VISION_MODELS:
-                other.append(item)
+                other.append(row)
     except Exception as exc:
         print(f"[check] AI kalitlari olinmadi: {exc}", flush=True)
     return _prefer_last_model(google) + other
@@ -1289,7 +1430,123 @@ async def _ocr_page(row, model, data, mime, prompt=OCR_PROMPT, kind="google",
     async with _gate("ocr", OCR_CONCURRENCY):
         text, served = await _read_full_page(row, model, data, mime, prompt,
                                              kind=kind, alternates=alternates)
-    return _strip_struck(clean_ocr_text(text)), served
+    return _strip_struck(strip_form_artifacts(clean_ocr_text(text))), served
+
+
+# Mistral OCR kaliti balanssiz/obunasiz bo'lsa (HTTP 402), har sahifada qayta
+# so'ralib, 1-9 sekund kutish va bekorga so'rov sarflash kerak emas. Xato
+# vaqtincha bloklanadi va qolgan o'quvchilar (Google/Groq) ishlatiladi.
+_MISTRAL_COOLDOWN = {"until": 0.0, "reason": ""}
+
+
+async def _mistral_ocr(data):
+    """Mistral OCR — alohida kvotali zaxira o'quvchi.
+
+    Google bepul kvotasi tugaganda (HTTP 429) qolgan vision modellari qo'lyozmani
+    yarim o'qib qo'yadi va so'z soni kam chiqadi. Mistral OCR hujjat sahifasini
+    to'liq matnga aylantiradi; uning kvotasi boshqa, shuning uchun tekshiruv
+    butunlay to'xtab qolmaydi.
+    """
+    key = ""
+    try:
+        for item in ai_pool.keys(active_only=True):
+            if str(item.get("provider") or "").lower() == "mistral":
+                key = str(item.get("api_key") or "")
+                if key:
+                    break
+    except Exception as exc:
+        print(f"[check] Mistral kaliti olinmadi: {type(exc).__name__}", flush=True)
+        return ""
+    if not key:
+        return ""
+    if time.time() < float(_MISTRAL_COOLDOWN.get("until") or 0):
+        return ""
+    payload = {
+        "model": "mistral-ocr-latest",
+        "document": {"type": "image_url",
+                     "image_url": "data:image/jpeg;base64,"
+                                  + base64.b64encode(data).decode("ascii")},
+    }
+    try:
+        async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=120)) as session:
+            async with session.post("https://api.mistral.ai/v1/ocr", json=payload,
+                                    headers={"Authorization": f"Bearer {key}"}) as resp:
+                if resp.status != 200:
+                    # 402 — balans/obuna yo'q, 401/403 — kalit yaroqsiz: bir soat
+                    # qayta so'ramaymiz. 429/5xx — vaqtincha, qisqa tanaffus.
+                    wait = (3600 if resp.status in (401, 402, 403)
+                            else (600 if resp.status == 429 else 300))
+                    _MISTRAL_COOLDOWN["until"] = time.time() + wait
+                    _MISTRAL_COOLDOWN["reason"] = f"HTTP {resp.status}"
+                    print(f"[check] Mistral OCR HTTP {resp.status}", flush=True)
+                    return ""
+                body = await resp.json(content_type=None)
+    except Exception as exc:
+        print(f"[check] Mistral OCR xatosi: {type(exc).__name__}", flush=True)
+        return ""
+    parts = [str(page.get("markdown") or "") for page in (body.get("pages") or [])]
+    text = clean_ocr_text(strip_form_artifacts("\n\n".join(parts)))
+    print(f"[check] Mistral OCR: {word_count(text)} so'z", flush=True)
+    return text
+
+
+def _self_test_image():
+    """«/testapi» uchun sinov rasmi: bir necha qator o'zbek matni.
+
+    Har chaqiruvda vaqt yoziladi: rasm har xil bo'lmasa, OCR keshi oldingi
+    natijani qaytarib, sinov haqiqiy so'rov yubormasdan «ishlaydi» derdi.
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        image = Image.new("RGB", (1000, 1000), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("DejaVuSans.ttf", 34)
+        except Exception:
+            font = ImageFont.load_default()
+        lines = (
+            "Bugun havo juda yaxshi bo'ldi.",
+            "Men kitob o'qishni yaxshi ko'raman.",
+            "Har bir inson baxtli bo'lishni xohlaydi.",
+            "Bilim insonni yuksaltiradi va kuch beradi.",
+            "Vatanimiz tinch va obod bo'lsin.",
+            f"Sinov vaqti {time.strftime('%H:%M:%S')}.",
+        )
+        y = 60
+        for line in lines:
+            draw.text((50, y), line, fill="black", font=font)
+            y += 70
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=90)
+        return buffer.getvalue()
+    except Exception as exc:
+        print(f"[check] sinov rasmi yaratilmadi: {type(exc).__name__}: {exc}",
+              flush=True)
+        return b""
+
+
+async def vision_self_test():
+    """«/testapi» uchun haqiqiy rasm o'qish sinovi.
+
+    Chat sinovi faqat matnli so'rovni tekshiradi: kalit matnda ishlab, rasmda
+    kvota tugagan bo'lishi mumkin. Admin «hammasi ishlaydi»ni ko'rib, esse esa
+    «limit tugadi» bo'lib qolardi. Endi test aynan esse yo'lini (rasmni) sinaydi
+    va eski chetlatishlarni tozalaydi.
+    """
+    global LAST_OCR_REASON
+    clear_vision_skips()
+    data = _self_test_image()
+    if not data:
+        return "🖼 Rasm (vision): sinov rasmi yaratilmadi (PIL yo'q)"
+    started = time.time()
+    text = await ocr_image(data, "uz")
+    spent = round(time.time() - started, 1)
+    if word_count(text) >= MIN_OCR_WORDS:
+        return (f"🖼 Rasm (vision): ishlaydi — {word_count(text)} so'z, "
+                f"{spent}s")
+    reason = LAST_OCR_REASON or "matn chiqmadi"
+    return f"🖼 Rasm (vision): ishlamaydi — {reason}, {spent}s"
 
 
 async def ocr_image(image_data, lang="uz"):
@@ -1336,7 +1593,10 @@ async def ocr_image(image_data, lang="uz"):
     for index, (row, model, kind) in enumerate(pairs):
         if budget <= 0 or word_count(best) >= OCR_ENOUGH_WORDS:
             break
-        if _vision_skipped(row, model):
+        if _vision_skipped(row, model) or _vision_row_skipped(row):
+            # Butun kalit chetlatilgan bo'lsa (kvota/balans), qolgan modellarini
+            # sinash byudjetni behuda sarflaydi va ishlaydigan kalitga navbat
+            # yetib bormaydi.
             continue
         budget -= 1
         if spread and not spread_done:
@@ -1351,16 +1611,32 @@ async def ocr_image(image_data, lang="uz"):
             text = _join_halves(parts)
             served = bool(parts)
             print(f"[check] OCR daftar ikki sahifada: {word_count(text)} so'z", flush=True)
-            if word_count(text) < OCR_ENOUGH_WORDS:
-                # Yarmilar to'liq chiqmadi (surat bir varaq bo'lishi ham mumkin):
-                # butun rasmni ham o'qib, uzunroq natijani olamiz.
+            # Har doim butun rasmni ham o'qiymiz. Telefonda 90° burilib olingan
+            # BITTA varaq ham landshaft ko'rinadi va yarmga bo'linganda matnning
+            # yarmi yo'qoladi (logda 110 so'z chiqqan holat shu edi).
+            budget -= 1
+            full_text, full_served = await _ocr_page(
+                row, model, data, mime, kind=kind,
+                alternates=pairs[index + 1:index + 3])
+            served_any = served_any or full_served
+            if word_count(full_text) > word_count(text):
+                text, served = full_text, full_served
+            # Yon yotgan varaqni to'g'ri holatga burab ham o'qiymiz: landshaft
+            # suratdagi qatorlar vertikal bo'lsa, model ularni deyarli o'qimaydi.
+            for angle in (90, 270, 180):
+                if word_count(text) >= 160 or budget <= 0:
+                    break
+                rotated = _rotate_image(data, angle)
+                if not rotated:
+                    break
                 budget -= 1
-                full_text, full_served = await _ocr_page(
-                    row, model, data, mime, kind=kind,
-                    alternates=pairs[index + 1:index + 3])
-                served_any = served_any or full_served
-                if word_count(full_text) > word_count(text):
-                    text, served = full_text, full_served
+                rot_text, rot_served = await _ocr_page(row, model, rotated,
+                                                       "image/jpeg", kind=kind)
+                served_any = served_any or rot_served
+                if word_count(rot_text) > word_count(text):
+                    text, served = rot_text, rot_served
+                    print(f"[check] OCR {angle}° burilgan varaqda to'liqroq: "
+                          f"{word_count(text)} so'z", flush=True)
         else:
             # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
             text, served = await _ocr_page(row, model, data, mime, kind=kind,
@@ -1378,19 +1654,29 @@ async def ocr_image(image_data, lang="uz"):
                 # butun rasm qayta o'qilsa, qatorlar yana aralashadi.
                 break
     if word_count(best) >= OCR_ENOUGH_WORDS:
+        if _looks_reversed(best):
+            best = _unreverse(best)
+            print("[check] OCR matni teskari tartibda edi — to'g'rilandi",
+                  flush=True)
         _ocr_cache_put(cache_key, best)
         return best
-    # Sahifa yon yotgan yoki teskari bo'lsa, model matnni deyarli o'qimaydi.
-    # Shunda ishlagan model bilan rasmni burab qayta o'qiymiz.
-    if best_row and word_count(best) < MIN_OCR_WORDS:
+    # Varaq yon yotgan yoki teskari olingan bo'lishi mumkin: model 0° da
+    # atigi 0-20 so'z o'qiydi yoki umuman bo'sh javob beradi. Shunda ishlagan
+    # model bilan rasmni 90/270/180° burab qayta o'qiymiz — varaq qaysi
+    # holatda olingan bo'lsa ham esse tekshiriladi. Faqat biror model javob
+    # bergan bo'lsa (served_any) burab ko'ramiz, aks holda kvota o'lik.
+    rotate_row = best_row or last_row
+    rotate_model = best_model or last_model
+    rotate_kind = best_kind if best_row else last_kind
+    if rotate_row and served_any and word_count(best) < OCR_ENOUGH_WORDS:
         for angle in (90, 270, 180):
-            if _vision_skipped(best_row, best_model):
+            if _vision_skipped(rotate_row, rotate_model):
                 break
             rotated = _rotate_image(data, angle)
             if not rotated:
                 break
-            text, served = await _ocr_page(best_row, best_model, rotated,
-                                           "image/jpeg", kind=best_kind)
+            text, served = await _ocr_page(rotate_row, rotate_model, rotated,
+                                           "image/jpeg", kind=rotate_kind)
             served_any = served_any or served
             if word_count(text) > word_count(best):
                 best = text
@@ -1429,6 +1715,17 @@ async def ocr_image(image_data, lang="uz"):
             best = text
             print(f"[check] OCR oddiy so'rovda yaxshiroq: {word_count(best)} so'z",
                   flush=True)
+    # Google bepul kvotasi tugagan paytda qolgan modellar sahifani yarim
+    # o'qishi mumkin. Mistral OCR alohida kvotada ishlaydi va to'liq matn beradi.
+    if word_count(best) < OCR_ENOUGH_WORDS:
+        alt = await _mistral_ocr(data)
+        if word_count(alt) > word_count(best):
+            best = alt
+            served_any = True
+    if _looks_reversed(best):
+        best = _unreverse(best)
+        print("[check] OCR matni teskari tartibda edi — to'g'rilandi",
+              flush=True)
     _ocr_cache_put(cache_key, best)
     if not str(best or "").strip():
         LAST_OCR_REASON = "empty" if served_any else "unavailable"
@@ -2035,8 +2332,10 @@ _NEGATIVE_CLAIM_RE = re.compile(
 
 # Izohdagi «ko'plab xatolar», «7 ta xato» kabi sonli da'vo.
 _ERROR_COUNT_CLAIM_RE = re.compile(
-    r"(xatolar\w*[^.;]*\b(ko[‘'ʻ]p|ko[‘'ʻ]plab|juda)|"
-    r"(ko[‘'ʻ]p|ko[‘'ʻ]plab)[^.;]*xato\w*|[0-9]+\s*(?:ta\s*)?xato\w*|"
+    r"(xatolar\w*[^.;]*\b(ko[‘'ʻ]?p|ko[‘'ʻ]?plab|juda)|"
+    r"(ko[‘'ʻ]?p|ko[‘'ʻ]?plab)[^.;]*xato\w*|[0-9]+\s*(?:ta\s*)?xato\w*|"
+    r"(xato\w*|nuqson\w*|kamchilik\w*|yetish\w*|noto[‘'ʻ]?g[‘'ʻ]?ri)"
+    r"[^.;]{0,80}(ko[‘'ʻ]?p|ko[‘'ʻ]?plab|juda)|"
     r"ошиб\w*[^.;]*(много|более|множество)|[0-9]+\s*ошиб\w*|"
     r"many\s+errors|[0-9]+\s*errors?)", re.IGNORECASE)
 
