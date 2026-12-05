@@ -140,7 +140,7 @@ API_LIST = [
         "api_key": _env_key("GOOGLE_KEY_3", "GEMINI_API_KEY_3", "GOOGLE_API_KEY_3"),
         "type": "google",
         "models": [
-            "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.0-flash",
+            "gemini-2.5-flash", "gemini-flash-lite-latest",
         ]
     },
     {
@@ -3920,13 +3920,21 @@ async def _discover_models(api):
 
 
 async def _models_for_api(api):
-    """Last good model, the provider's live catalogue, then the configured names."""
+    """Last good model, then the configured names, then the live catalogue.
+
+    The live catalogue carries the newest (and often slow or preview-only)
+    models first, so it used to be tried before the configured names that
+    actually answer: a slow 45s model held the request and the well known
+    models were never reached. The configured list is trusted and comes first;
+    the catalogue stays as the last resort for renamed/retired models.
+    """
     models = []
-    for model in [_good_model(api)] + await _discover_models(api) + list(api.get("models") or []):
+    for model in ([_good_model(api)] + list(api.get("models") or [])
+                  + await _discover_models(api)):
         model = _clean_model_id(api, model)
         if model and model not in models:
             models.append(model)
-    return models[:12]
+    return models[:8]
 
 
 def _key_mismatch(api):
@@ -4628,6 +4636,9 @@ async def test_api(timeout=45, concurrency=6):
                 status, text, err = await asyncio.wait_for(
                     _try_post(api, model, dict(payload)), timeout=timeout)
             except asyncio.TimeoutError:
+                # Sekin model navbatdagi haqiqiy so'rovlarda ham vaqtni
+                # behuda yeydi: 30 daqiqaga chetga suriladi.
+                _skip_model(api, model, 1800, "javob yo'q (sinovda sekin)")
                 return api["name"], model, False, f"{int(timeout)}s ichida javob yo'q"
             except Exception as exc:
                 return api["name"], model, False, type(exc).__name__
