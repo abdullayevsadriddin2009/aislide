@@ -21,7 +21,8 @@ from collections import Counter
 from dotenv import load_dotenv
 load_dotenv()
 from config import (AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT,
-                    DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET, IMAGE_MAX_SIDE)
+                    DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET, IMAGE_MAX_SIDE,
+                    GOOGLE_BASE_URL)
 
 LAST_ERROR = "hali sinanmadi"
 
@@ -97,7 +98,8 @@ API_LIST = [
     },
     {
         "name": "Google AI 1",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "base_url": (GOOGLE_BASE_URL
+                      or "https://generativelanguage.googleapis.com/v1beta"),
         "api_key": _env_key("GOOGLE_KEY_1", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
         "type": "google",
         "models": [
@@ -121,7 +123,8 @@ API_LIST = [
     },
     {
         "name": "Google AI 2",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "base_url": (GOOGLE_BASE_URL
+                      or "https://generativelanguage.googleapis.com/v1beta"),
         "api_key": _env_key("GOOGLE_KEY_2", "GEMINI_API_KEY_2", "GOOGLE_API_KEY_2"),
         "type": "google",
         "models": [
@@ -132,7 +135,8 @@ API_LIST = [
     },
     {
         "name": "Google AI 3",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "base_url": (GOOGLE_BASE_URL
+                      or "https://generativelanguage.googleapis.com/v1beta"),
         "api_key": _env_key("GOOGLE_KEY_3", "GEMINI_API_KEY_3", "GOOGLE_API_KEY_3"),
         "type": "google",
         "models": [

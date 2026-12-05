@@ -224,7 +224,11 @@ def _env_keys():
                 # ko'chirilmaydi, u baribir o'lik bo'ladi.
                 print(f"[ai_pool] vaqtinchalik tunnel manzili o'tkazib yuborildi: {base}", flush=True)
                 continue
-            provider = "google" if "generativelanguage" in base else (
+            # GOOGLE_BASE_URL (relay) qo'yilganda ham Google kaliti google
+            # provayderi bo'lib qolishi kerak — aks holda u openai deb sanalib,
+            # rasm o'qishda ishlatilmaydi.
+            provider = "google" if (str(api.get("type")) == "google"
+                                    or "generativelanguage" in base) else (
                 "groq" if "groq.com" in base else (
                     "cloudflare" if "cloudflare" in base else (
                         "huggingface" if "huggingface.co" in base else (

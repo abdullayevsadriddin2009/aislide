@@ -45,6 +45,12 @@ AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "120"))
 # Google kaliti «User location is not supported» bersa, shu yerga boshqa
 # hududdagi proksi yozilsa Gemini yana ishlaydi. Bo'sh bo'lsa ishlatilmaydi.
 AI_PROXY = os.getenv("AI_PROXY", "").strip()
+# Google AI (Gemini) uchun asosiy manzil. Render kabi hostinglarning IP hududi
+# Gemini tomonidan bloklangan bo'lsa («User location is not supported»), shu
+# yerga qo'llab-quvvatlanadigan mamlakatdagi relay yoziladi (masalan,
+# Cloudflare Worker). Relay `/v1beta` bilan tugashi kerak: kod unga
+# `/models/<model>:generateContent?key=...` yo'lini qo'shadi.
+GOOGLE_BASE_URL = os.getenv("GOOGLE_BASE_URL", "").strip().rstrip("/")
 # Bitta AI so'rovi uchun provayderlarni sinash byudjeti (soniya). Bir model
 # javob bermay 120s kutib tursa, 10-12 modelni sinash hujjat generatsiyasini
 # GEN_TIMEOUT (15 daqiqa) ichida tugatib ulgurmaydi va foydalanuvchi hech

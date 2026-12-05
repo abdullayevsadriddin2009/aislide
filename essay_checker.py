@@ -33,7 +33,7 @@ import time
 import aiohttp
 
 import ai_pool
-from config import AI_PROXY
+from config import AI_PROXY, GOOGLE_BASE_URL
 
 MAX_CHARS = 15000          # bir marta tekshiriladigan matn hajmi
 MAX_ERRORS = 30            # imlo to'liq ko'rib chiqilsin: har bir xato alohida
@@ -902,7 +902,10 @@ async def _vision_post(url, payload, total=90):
 
 async def _vision_call(row, model, image_data, mime, prompt, total=90):
     """Bitta modeldan matnni o'qiydi. (matn, tugallanmaganmi) qaytaradi."""
-    base = str(row.get("base_url") or ai_pool.PROVIDER_BASE.get("google", "")).rstrip("/")
+    # GOOGLE_BASE_URL — relay (Render IP hududi bloklanganda). Ushbu sozlama
+    # bo'lsa, kalitning bazadagi manzilidan ustun turadi.
+    base = (GOOGLE_BASE_URL or str(row.get("base_url")
+            or ai_pool.PROVIDER_BASE.get("google", ""))).rstrip("/")
     key = str(row.get("api_key") or "")
     if not base or not key:
         return "", False, False
