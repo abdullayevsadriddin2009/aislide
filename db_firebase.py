@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 
 try:
     import firebase_admin
@@ -87,6 +88,7 @@ db = _build_client()
 if db is None:
     print(f"⚠️ Firebase o'chirilgan — sabab: {STARTUP_ERROR}", flush=True)
 
+_REPORTS = "report_cache"
 _USERS = "users"
 _ORDERS = "orders"
 _CHATS = "chats"
@@ -96,6 +98,49 @@ _SETTINGS = "settings"
 
 def is_enabled() -> bool:
     return db is not None
+
+
+# ======================= ESSE HISOBOTI KESHI =======================
+# Render bepul xizmat bo'sh turganda o'chadi va xotiradagi kesh yo'qoladi:
+# bir xil ish qayta yuborilsa ball 6-8 punktga o'zgarardi. Hisobot Firestore'da
+# saqlanadi, shuning uchun xizmat qayta ishga tushsa ham natija bir xil qoladi.
+async def fb_load_report(cache_id, ttl=12 * 3600):
+    if db is None or not cache_id:
+        return None
+
+    def op():
+        snapshot = db.collection(_REPORTS).document(str(cache_id)).get()
+        if not snapshot.exists:
+            return None
+        data = snapshot.to_dict() or {}
+        try:
+            created = float(data.get("created") or 0)
+        except (TypeError, ValueError):
+            return None
+        if not created or time.time() - created > float(ttl):
+            return None
+        raw = data.get("report")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                return None
+        return raw if isinstance(raw, dict) else None
+
+    return await _run(op)
+
+
+async def fb_save_report(cache_id, report):
+    if db is None or not cache_id or not isinstance(report, dict):
+        return
+
+    def op():
+        db.collection(_REPORTS).document(str(cache_id)).set({
+            "report": json.dumps(report, ensure_ascii=False),
+            "created": time.time(),
+        })
+
+    await _run(op)
 
 
 async def _run(func, default=None):

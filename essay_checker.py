@@ -73,6 +73,29 @@ def _cache_get(key):
     return copy.deepcopy(item[1])
 
 
+async def _fb_cache_get(cache_id):
+    """Firestore'dagi saqlangan hisobot (xizmat qayta ishga tushsa ham qoladi)."""
+    try:
+        import db_firebase
+        if not db_firebase.is_enabled():
+            return None
+        return await db_firebase.fb_load_report(cache_id, REPORT_CACHE_TTL)
+    except Exception as exc:
+        print(f"[check] Firebase kesh o'qilmadi: {type(exc).__name__}", flush=True)
+        return None
+
+
+async def _fb_cache_put(cache_id, report):
+    """Hisobotni Firestore'ga saqlaydi (xato botni to'xtatmaydi)."""
+    try:
+        import db_firebase
+        if not db_firebase.is_enabled():
+            return
+        await db_firebase.fb_save_report(cache_id, report)
+    except Exception as exc:
+        print(f"[check] Firebase kesh yozilmadi: {type(exc).__name__}", flush=True)
+
+
 def _cache_put(key, report):
     if len(_REPORT_CACHE) >= REPORT_CACHE_MAX:
         # Eng eski yozuvlar tashlanadi: kesh cheksiz o'smasin.
@@ -3140,6 +3163,14 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
         if cached:
             print("[check] bir xil ish — saqlangan natija qaytarildi", flush=True)
             return cached
+        # Xotiradagi kesh Render qayta ishga tushganda yo'qoladi: hisobot
+        # Firestore'dan ham olinadi, aks holda bir xil ish boshqacha baholanardi.
+        persisted = await _fb_cache_get(cache_id)
+        if persisted:
+            _cache_put(cache_id, persisted)
+            print("[check] bir xil ish — Firebase'dan saqlangan natija qaytarildi",
+                  flush=True)
+            return persisted
     data = await _request_report(body, topic, lang, from_image=from_image)
     if not data:
         print("[check] AI hisobot bermadi — halol «baholab bo'lmadi» qaytadi", flush=True)
@@ -3186,6 +3217,7 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
                 report = candidate
     if cache_id and report and not report.get("not_graded"):
         _cache_put(cache_id, report)
+        await _fb_cache_put(cache_id, report)
     return report
 
 
