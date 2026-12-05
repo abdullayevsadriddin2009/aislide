@@ -1,4 +1,3 @@
-import asyncio
 import html
 import inspect
 
@@ -69,16 +68,6 @@ async def cmd_testapi(message: Message):
         # The admin must always get a report, even when the check itself fails.
         print(f"[testapi] {type(exc).__name__}: {exc}", flush=True)
         result = f"Tekshiruvda xato: {type(exc).__name__}: {exc}"
-    # Chat sinovi matnni tekshiradi, esse esa rasmni. Kalit matnda ishlab rasmda
-    # kvota tugagan bo'lishi mumkin — shuning uchun test ham rasmni sinaydi va
-    # natija hisobotning boshida turadi (3500 belgi kesilib qolmasin).
-    try:
-        from essay_checker import vision_self_test
-        vision = await vision_self_test()
-    except Exception as exc:
-        print(f"[testapi] vision: {type(exc).__name__}: {exc}", flush=True)
-        vision = f"🖼 Rasm (vision): tekshirilmadi ({type(exc).__name__})"
-    result = f"{vision}\n\n{result}"
     # The bot sends HTML, so model names/errors containing "<" or "&" must be
     # escaped; otherwise Telegram rejects the message and nothing is shown.
     text = t("api_result", lang, result=html.escape(str(result)[:3500], quote=False))
@@ -96,12 +85,9 @@ def _admin_menu_target(text):
         if any(word in text for word in ("Majburiy", "Обязательная", "Subscription")):
             return "adm_channel"
         return "adm_broadcast"
-    # «🎁» yolg'iz marker bo'lmasin: asosiy menyudagi «🎁 Referal» tugmasi ham
-    # shu belgi bilan boshlanadi va admin uchun referal havolasi o'rniga bonus
-    # so'rovi chiqib qolardi. Shu sabab admin tugmasining to'liq matni kerak.
     for marker, name in (("📊", "adm_stats"), ("✅", "adm_checks"),
                          ("👤", "adm_users"), ("💲", "adm_prices"),
-                         ("🎁 Referal", "adm_ref"), ("💳", "adm_payment"),
+                         ("🎁", "adm_ref"), ("💳", "adm_payment"),
                          ("🎚", "adm_daily_limit")):
         if text.startswith(marker):
             return name
@@ -197,16 +183,10 @@ async def adm_broadcast_send(message: Message, state: FSMContext):
         return
     for u in users:
         try:
-            # html_text HTML belgilarini saqlaydi: parse_mode berilmasa Telegram
-            # xabarni oddiy matn deb yuboradi va <b> teglari ko'rinib qoladi.
-            await message.bot.send_message(u["telegram_id"], broadcast_text,
-                                           parse_mode="HTML")
+            await message.bot.send_message(u["telegram_id"], broadcast_text)
             count += 1
         except Exception:
             pass
-        # Telegram sekundiga ~30 xabar limiti: sekinlashtiramiz, aks holda
-        # 429 sabab ko'p foydalanuvchi xabarni olmay qoladi.
-        await asyncio.sleep(0.05)
     await state.clear()
     await message.answer(t("adm_broadcast_done", lang, count=count))
 

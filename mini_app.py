@@ -482,14 +482,6 @@ def mini_page():
         injected.append("window.__BOT_LINK__=" + json.dumps(f"https://t.me/{username}") + ";")
     if injected:
         html = html.replace('"use strict";', '"use strict";' + "".join(injected), 1)
-    # Sayt domendagi yo'l ostida tursa (masalan calories.alwaysdata.net/aislide)
-    # sahifadagi mutlaq yo'llar ham prefiks bilan yozilishi kerak: aks holda
-    # /api/mini va /design-preview so'rovlari domendagi boshqa saytga ketadi.
-    prefix = (getattr(config, "SITE_PREFIX", "") or "").rstrip("/")
-    if prefix:
-        for path in ("/api/mini", "/design-preview"):
-            html = html.replace('"' + path, '"' + prefix + path)
-            html = html.replace("`" + path, "`" + prefix + path)
     return Response(html, mimetype="text/html")
 
 
@@ -953,14 +945,9 @@ async def _generate(job_id):
             if config.SLIDE_IMAGES:
                 try:
                     from handlers.creation import _collect_images
-                    # Rasmlar bosqichiga alohida chegara: Commons sekinlashsa
-                    # Mini App job abadiy «rasm yuklanmoqda»da qolmasin.
-                    img_budget = max(10, int(getattr(config, "IMAGE_COLLECT_BUDGET", 120)))
-                    images = await asyncio.wait_for(
-                        _collect_images(
-                            generation_topic, slides_content,
-                            total=slide_image_total(len(slides_content)), lang=lang),
-                        timeout=img_budget)
+                    images = await _collect_images(
+                        generation_topic, slides_content,
+                        total=slide_image_total(len(slides_content)), lang=lang)
                 except Exception:
                     images = []
             job["stage"] = "building"
@@ -978,13 +965,6 @@ async def _generate(job_id):
                 except Exception:
                     pass
             content, ext = buffer.read(), "pptx"
-            # Rasm bilan ishlash tugadi: xotirani OS'ga qaytaramiz (alwaysdata
-            # 256 MB limitida bu muhim).
-            try:
-                from handlers.creation import _release_memory
-                _release_memory()
-            except Exception:
-                pass
             if fmt == "pdf":
                 # Taqdimot PDF tanlangan bo'lsa, PDF bo'lib tushadi (bot bilan bir xil).
                 job["stage"] = "convert"

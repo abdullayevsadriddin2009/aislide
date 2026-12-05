@@ -376,29 +376,7 @@ def _render_image(key, lang="uz", topic=""):
     return image
 
 
-_PREVIEW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "data", "design_previews")
-
-
-def _cache_path(key, lang, topic, fmt, quality):
-    """Dizayn kartochkasi uchun diskdagi kesh yo'li (mavzu bo'sh bo'lsa)."""
-    if topic:
-        return ""
-    name = "%s_%s_%s_%s.%s" % (key, lang, fmt, quality, "jpg" if fmt == "jpeg" else fmt)
-    return os.path.join(_PREVIEW_DIR, name)
-
-
 def _encode(key, lang, topic, fmt, quality):
-    # Kartochkalar o'zgarmaydi: bir marta chizib diskda saqlaymiz. Aks holda
-    # har bir sayt qayta ishga tushishida 6 ta rasm qaytadan chizilib,
-    # dizayn tanlash bir necha soniya kechikardi (va xotirani ko'p olardi).
-    cached = _cache_path(key, lang, topic, fmt, quality)
-    if cached and os.path.isfile(cached):
-        try:
-            with open(cached, "rb") as fh:
-                return fh.read()
-        except OSError:
-            pass
     image = _render_image(key, lang, topic)
     buffer = io.BytesIO()
     if fmt == "jpeg":
@@ -407,15 +385,7 @@ def _encode(key, lang, topic, fmt, quality):
         image.save(buffer, format="JPEG", quality=quality, optimize=True)
     else:
         image.save(buffer, format="PNG", optimize=True)
-    data = buffer.getvalue()
-    if cached:
-        try:
-            os.makedirs(_PREVIEW_DIR, exist_ok=True)
-            with open(cached, "wb") as fh:
-                fh.write(data)
-        except OSError:
-            pass
-    return data
+    return buffer.getvalue()
 
 
 @lru_cache(maxsize=64)
