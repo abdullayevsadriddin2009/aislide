@@ -1887,6 +1887,34 @@ def _derived_advice(scores, lang="uz"):
     return [info["derived_advice"].format(items="; ".join(items[:6]))]
 
 
+# Ba'zi modellar topshiriq o'zbekcha bo'lsa ham kuchli tomon, maslahat va
+# taqrizni ingliz tilida yozib yuboradi (masalan «Eliminate repetitive
+# sentences»). Foydalanuvchi bunday aralash hisobotni tushunmaydi, shuning uchun
+# ingliz tilidagi qatorlar o'rniga bandlardan tuzilgan ona tilidagi xulosa
+# qo'yiladi. Ingliz tili so'zlari ro'yxati faqat aniq inglizcha so'zlardan
+# tuzilgan: nemis/fransuz matnidagi «die», «der», «la» kabi so'zlar bilan
+# chalkashmasligi kerak.
+_EN_WORDS = frozenset("""the and your write sentences improve ensure avoid should
+    would they their because essay paragraphs paragraph conclusion introduction
+    structure vocabulary grammar punctuation spelling repetitive repetitions
+    coherence evidence arguments develop eliminate include consider clearly
+    concise clearer adding removing support provide""".split())
+_UZ_WORDS = ("o'", "o‘", "g'", "g‘", "ʻ", "va ", "uchun", "bilan", "kerak",
+             "yozing", "qo'sh", "imlo", "band", "matn", "fikr", "gap",
+             "takror", "esse", "xulosa", "misol")
+
+
+def _looks_english(items):
+    """Qatorlar ingliz tilida yozilganmi (o'zbekcha matnni chetga surmaydi)."""
+    text = " ".join(str(item or "") for item in (items or [])).casefold()
+    if not text.strip():
+        return False
+    english = sum(1 for token in re.findall(r"[a-z']+", text)
+                   if token in _EN_WORDS)
+    uzbek = sum(1 for marker in _UZ_WORDS if marker in text)
+    return english >= 3 and english > uzbek
+
+
 # AI ba'zan to'g'ri so'zni «xato» deb ko'rsatib, tuzatish o'rniga o'sha so'zni
 # qaytaradi («Insho» → «Insho»). Bunday yozuvlar hisobotga chiqmasligi kerak.
 _PLACEHOLDER_FIXES = ("to'g'ri yozilishi kerak", "to‘g‘ri yozilishi kerak",
@@ -2667,6 +2695,13 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # yozmasa, bandlarning o'zidan xolis xulosa tuziladi.
     strengths = _clean_list(data.get("strengths"), 3) or _derived_strengths(scores, lang)
     advice = _clean_list(data.get("advice"), 3) or _derived_advice(scores, lang)
+    # Model ingliz tilida yozib yuborsa, o'rniga bandlardan tuzilgan ona
+    # tilidagi qatorlar qo'yiladi — hisobot bir tilda bo'lsin.
+    if str(lang) != "en":
+        if _looks_english(strengths):
+            strengths = _derived_strengths(scores, lang) or strengths
+        if _looks_english(advice):
+            advice = _derived_advice(scores, lang) or advice
     # Model ba'zan maslahat o'rniga kuchli tomonni takrorlaydi (yoki aksi).
     # Bir xil gaplar ikki bo'limda turmasin — takrorlari olib tashlanadi.
     if strengths and advice:
@@ -2681,6 +2716,10 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     # Taqriz o'rniga essening o'zidan ko'chirilgan parcha kelishi mumkin —
     # bunday matn taqriz emas, shuning uchun jadvaldan tuzilgan xulosa olinadi.
     if _is_copied_review(raw_review, text):
+        raw_review = ""
+    if str(lang) != "en" and _looks_english([raw_review]):
+        # Inglizcha taqriz ham jadvalga mos, ona tilidagi xulosa bilan
+        # almashtiriladi.
         raw_review = ""
     review = _consistent_review(
         raw_review, scores, sections, errors, total, lang, advice)
@@ -2863,7 +2902,9 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     system = (
         "Siz ona tili va adabiyot fanidan yozma ishni baholovchi ekspertsiz. "
         "Faqat JSON obyekt qaytarasiz, ballarni 0, 0.5, 1, 1.5 yoki 2 dan boshqa "
-        "qiymatda bermaysiz."
+        "qiymatda bermaysiz. Izoh, kuchli tomon, maslahat va taqriz faqat esse "
+        "tilida yoziladi (o'zbekcha esse — o'zbekcha, ruscha esse — ruscha); "
+        "ingliz tilida yozmang."
     )
     prompt = build_prompt(body, topic, lang, retry, from_image=from_image)
     raw = ""
