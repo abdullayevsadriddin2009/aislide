@@ -137,8 +137,11 @@ VISION_MODELS = ("gemini-2.5-flash", "gemini-flash-lite-latest",
 # bilan o'qiladi. Bu modellar OpenAI-mos `/chat/completions` orqali rasm qabul
 # qiladi, shuning uchun bitta so'rov formati yetarli.
 CHAT_VISION_MODELS = {
-    "groq": ("qwen/qwen3.8-27b",
-             "meta-llama/llama-4-scout-17b-16e-instruct",
+    # Groq'da rasmni faqat llama-4 modellari ko'radi. `qwen/qwen3.8-27b`,
+    # `allam-2-7b`, `gpt-oss` — matn modellari: ularni rasm uchun sinash
+    # 429/400 olib, haqiqiy rasm modeliga navbat qoldirmaydi (Render logida
+    # «vision qwen/qwen3.8-27b: 429» — shu edi).
+    "groq": ("meta-llama/llama-4-scout-17b-16e-instruct",
              "meta-llama/llama-4-maverick-17b-128e-instruct"),
     "cloudflare": ("@cf/meta/llama-3.2-11b-vision-instruct",
                    "@cf/mistralai/mistral-small-3.1-24b-instruct",
@@ -977,6 +980,35 @@ async def _chat_vision_call(row, model, image_data, mime, prompt, total=120):
     key = str(row.get("api_key") or "")
     if not base or not key:
         return "", False, False
+    if provider == "cloudflare" or "/ai/v1" in base:
+        # Cloudflare Workers AI rasmni OpenAI-mos `/chat/completions` da qabul
+        # qilmaydi (400: «Unable to add image when there are no user-supplied
+        # nor system-supplied messages»). Native `/ai/run/<model>` esa
+        # `prompt` + `image` (baytlar massivi) bilan ishlaydi — sinovda 200.
+        run_base = base[:-3] if base.endswith("/v1") else base
+        payload = {"prompt": prompt, "image": list(image_data)}
+        try:
+            async with aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=total),
+                    proxy=AI_PROXY or None) as session:
+                async with session.post(
+                        f"{run_base}/run/{model}", json=payload,
+                        headers={"Authorization": f"Bearer {key}"}) as resp:
+                    status, body = resp.status, await resp.text()
+        except Exception as exc:
+            print(f"[check] vision xatosi: {type(exc).__name__}: {exc}", flush=True)
+            _vision_fail(row, model, 504, f"{type(exc).__name__}: {exc}")
+            return "", False, False
+        if status != 200:
+            print(f"[check] vision {model}: HTTP {status}: {str(body)[:180]}", flush=True)
+            _vision_fail(row, model, status, body)
+            return "", False, False
+        try:
+            data = json.loads(body)
+        except Exception:
+            return "", False, True
+        text = str((data.get("result") or {}).get("response") or "").strip()
+        return text, False, True
     payload = {
         "model": model,
         "temperature": 0,
