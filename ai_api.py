@@ -87,9 +87,10 @@ API_LIST = [
             # request budget before the working ones are ever tried.
             "@cf/meta/llama-3.2-3b-instruct",
             "@cf/mistral/mistral-7b-instruct-v0.2-lora",
-            "@cf/google/gemma-2b-it-lora",
             "@cf/openai/gpt-oss-120b",
             "@cf/qwen/qwen3.8-27b",
+            # @cf/google/gemma-2b-it-lora Cloudflare katalogida yo'q (404) —
+            # har bir so'rovda bekorga urinib, ro'yxatdan olib tashlandi.
             # @cf/meta/llama-3.1-8b-instruct was retired on 2026-05-30 (HTTP 410).
             # @cf/meta/llama-3.2-1b-instruct, @cf/google/gemma-7b-it-lora and
             # @cf/deepseek-ai/deepseek-r1-distill-qwen-32b were retired on
