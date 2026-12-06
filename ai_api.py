@@ -3913,13 +3913,15 @@ async def _discover_models(api):
         ids.sort(key=lambda name: ("flash" not in name.lower(),
                                    "preview" in name.lower(),
                                    "pro" in name.lower(), len(name)))
-    ids = ids[:8]
+    # Katalog kengroq saqlanadi: `/testapi` barcha bepul modellarni ko'rsatishi
+    # kerak, generatsiya esa ro'yxat boshidagi bir nechtasini ishlatadi.
+    ids = ids[:12]
     _MODEL_CACHE[cache_key] = (time.time(), ids)
     _MODEL_FAIL_CACHE.pop(cache_key, None)
     return ids
 
 
-async def _models_for_api(api):
+async def _models_for_api(api, limit=8):
     """Last good model, then the configured names, then the live catalogue.
 
     The live catalogue carries the newest (and often slow or preview-only)
@@ -3934,7 +3936,7 @@ async def _models_for_api(api):
         model = _clean_model_id(api, model)
         if model and model not in models:
             models.append(model)
-    return models[:8]
+    return models[:max(1, int(limit or 8))]
 
 
 def _key_mismatch(api):
@@ -4607,7 +4609,9 @@ async def test_api(timeout=45, concurrency=6):
         # The report must show the models generation would really try: the saved
         # good model and the provider's live catalogue, not only the hardcoded
         # names. A provider configured with AI_MODEL=auto has no names at all.
-        models = await _models_for_api(api)
+        # Sinov hisoboti uchun katalog to'liqroq ko'rsatiladi: admin qaysi
+        # bepul modellar haqiqatan ishlashini ko'rishi kerak.
+        models = await _models_for_api(api, limit=12)
         if not models:
             empty.append(api["name"])
             continue
