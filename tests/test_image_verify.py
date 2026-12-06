@@ -127,14 +127,22 @@ class CollectImagesTests(unittest.TestCase):
         self.assertIn("Kritik fikrlash", asked)
         self.assertTrue(any("Tahlil" in query for query in asked))
 
-    def test_rejected_photo_is_dropped_not_replaced_by_another_slide(self):
-        async def reject(path, topic, label="", lang="uz", timeout=25):
-            return False
-        paths, _asked, _ = self._run(reject)
-        # Muqova mavzu vizuali bilan qoladi, mos kelmagan slaydlar rasmsiz.
+    def test_vision_is_not_called_for_images(self):
+        """Rasm bosqichi AI'siz ishlaydi: manbalar o'z teglari bo'yicha ishonchli.
+
+        Har bir foto uchun vision so'rovi bosqichni daqiqalab cho'zardi va
+        bepul limitni yeb qo'yardi; qidiruv endi avvalgi tez holatda.
+        """
+        calls = []
+
+        async def record(path, topic, label="", lang="uz", timeout=25):
+            calls.append(path)
+            return True
+
+        paths, _asked, _ = self._run(record)
+        self.assertEqual(calls, [])
         self.assertTrue(paths)
         self.assertTrue(os.path.isfile(paths[0]))
-        self.assertEqual(paths[1:], [None, None])
 
     def test_positions_are_kept_by_the_generator(self):
         folder = tempfile.mkdtemp()

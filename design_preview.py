@@ -394,16 +394,48 @@ def render_design_preview(key, lang="uz", topic=""):
     return _encode(key, lang, topic, "png", 90)
 
 
+PREVIEW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "design_previews")
+
+
+def _preview_file(key, lang, topic, quality):
+    """Diskdagi keshlangan preview fayli yo'li (mavzu bo'yicha ajratilgan)."""
+    tag = "".join(ch for ch in str(topic).lower() if ch.isalnum())[:40] or "default"
+    return os.path.join(PREVIEW_DIR, f"{key}_{lang}_{tag}_{quality}.jpg")
+
+
 @lru_cache(maxsize=64)
 def render_design_preview_jpeg(key, lang="uz", topic="", quality=86):
-    """Kichik JPEG baytlari — tez yuborish va tez yuklash uchun."""
-    return _encode(key, lang, topic, "jpeg", quality)
+    """Kichik JPEG baytlari — tez yuborish va tez yuklash uchun.
+
+    Natija diskda ham saqlanadi: Render uxlab qayta ishga tushsa ham
+    (xotira keshi bo'sh bo'lsa ham) kartochkalar bir zumda o'qiladi,
+    har safar PIL bilan qayta chizilmaydi.
+    """
+    path = _preview_file(key, lang, topic, quality)
+    try:
+        if os.path.isfile(path) and os.path.getsize(path) > 2000:
+            with open(path, "rb") as handle:
+                return handle.read()
+    except Exception:
+        pass
+    data = _encode(key, lang, topic, "jpeg", quality)
+    try:
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+        temp = path + ".tmp"
+        with open(temp, "wb") as handle:
+            handle.write(data)
+        os.replace(temp, path)
+    except Exception as exc:
+        print(f"[design_preview] keshga yozilmadi: {exc}", flush=True)
+    return data
 
 
-def prewarm_previews(langs=("uz",)):
+def prewarm_previews(langs=("uz", "ru", "en")):
     """Birinchi tanlovda kutish bo'lmasin: preview'lar oldindan chiziladi.
 
-    Fon oqimida chaqiriladi; xato bo'lsa faqat log yoziladi.
+    Fon oqimida chaqiriladi; xato bo'lsa faqat log yoziladi. Uch til oldindan
+    tayyorlanadi, chunki foydalanuvchi hujjat tilini tanlagach dizayn kartochkalari
+    o'sha tilda ko'rsatiladi.
     """
     for lang in langs:
         for key in DESIGN_KEYS:

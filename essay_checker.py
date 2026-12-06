@@ -3189,6 +3189,10 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
             merged = normalize_report(_merge_reports(data, retry_data), body, lang, topic,
                                       from_image=from_image)
             if len(merged.get("missing_criteria") or []) < len(report["missing_criteria"]):
+                # Asosiy javob bu ish uchun manba: to'ldirilgan bandlarning
+                # izohlari ham undan qolsin (aks holda izoh boshqa bahoga
+                # tegishli bo'lib qoladi).
+                data = _merge_details(data, retry_data)
                 report = merged
     if _unscored(report):
         # 100+ so'zli lotin matniga barcha bandlar 0 — model sxemadagi nollarni
@@ -3211,9 +3215,18 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
         print("[check] izoh/xato/maslahat to'ldiriladi", flush=True)
         detail = await _request_details(body, topic, lang, report, from_image=from_image)
         if detail:
-            candidate = normalize_report(_merge_details(data, detail), body, lang, topic,
+            merged_data = _merge_details(data, detail)
+            candidate = normalize_report(merged_data, body, lang, topic,
                                          from_image=from_image)
             if _detail_richness(candidate) > _detail_richness(report):
+                # Qo'shimcha so'rov faqat izoh/xatoni to'ldiradi, ballarni
+                # o'zgartirmaydi: baholar asosiy javobdan olinadi, shunda
+                # bir xil ish qaysi model javob berganidan qat'i nazar bir xil
+                # baholanadi.
+                if merged_data.get("scores") is not None:
+                    merged_data["scores"] = data.get("scores")
+                    candidate = normalize_report(merged_data, body, lang, topic,
+                                                 from_image=from_image)
                 report = candidate
     if cache_id and report and not report.get("not_graded"):
         _cache_put(cache_id, report)

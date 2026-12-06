@@ -630,11 +630,15 @@ async def topup_amount(message: Message, state: FSMContext):
         pay_text = await db.get_setting("payment_info", config.DEFAULT_PAYMENT_INFO)
     await message.answer(t("payment_info", lang, payment_info=pay_text, amount=amount))
 
-@router.message(TopUp.check_photo)
+@router.message(TopUp.check_photo, ~F.photo)
 async def topup_need_photo(message: Message, state: FSMContext):
-    """Chek rasm emas (matn/fayl) kelsa — foydalanuvchi javobsiz qolmasin."""
-    if message.photo:
-        return
+    """Chek rasm emas (matn/fayl) kelsa — foydalanuvchi javobsiz qolmasin.
+
+    Filtrda `~F.photo` shart: usiz bu handler holatdagi HAR QANDAY
+    xabarni, jumladan chek rasmini ham ushlab, `return` bilan jimgina
+    yutib yuborardi — rasm pastdagi foto-handlerga yetib bormasdi va
+    admin hech narsa olmasdi.
+    """
     lang = await _lang(message.from_user.id)
     if await handle_menu_action(message, state):
         return
@@ -652,7 +656,20 @@ async def topup_check_photo(message: Message, state: FSMContext):
     data = await state.get_data()
     amount = data.get("amount", 0)
     photo_id = message.photo[-1].file_id
-    check_id = await db.add_check(message.from_user.id, amount, photo_id)
+    try:
+        check_id = await db.add_check(message.from_user.id, amount, photo_id)
+    except Exception as first_exc:
+        # SQLite bir zum band bo'lsa, bir marta qayta urinamiz: chek
+        # jimgina yo'qolib, foydalanuvchi javobsiz qolmasin.
+        print(f"[topup] chek saqlanmadi, qayta urinish: {first_exc}", flush=True)
+        await asyncio.sleep(0.6)
+        try:
+            check_id = await db.add_check(message.from_user.id, amount, photo_id)
+        except Exception as exc:
+            print(f"[topup] chek saqlanmadi: {type(exc).__name__}: {exc}", flush=True)
+            await state.clear()
+            await message.answer(t("check_error", lang))
+            return
     await state.clear()
     await message.answer(t("check_sent", lang))
     # Admin xabari jimgina yo'qolmasin: xato logga yoziladi, surat

@@ -113,6 +113,46 @@ def _page_session(chat_id):
     return session
 
 
+_SENT_END = (".", "!", "?", "…", "»", '"', ")")
+
+
+def _looks_continuation(text):
+    """Sahifa gap o'rtasidan boshlanadi (oldingi varaqning davomi)."""
+    head = str(text or "").strip()
+    if not head:
+        return False
+    return head[0].islower() or head[0] in ",;:)]"
+
+
+def _looks_open_end(text):
+    """Sahifa gap tugamay, yarim qolgan (keyingi varaqda davom etadi)."""
+    tail = str(text or "").strip()
+    if not tail:
+        return False
+    return not tail.endswith(_SENT_END)
+
+
+def _order_pages(pages):
+    """Sahifalarni to'g'ri o'qilish tartibiga keltiradi.
+
+    Foydalanuvchi varaqlarni teskari (oxirgi varaq birinchi) yuborsa, matn
+    teskari yig'ilib, esse «mantiqsiz» bo'lib baholanardi. Tartib ikki
+    belgiga qarab tekshiriladi: birinchi varaq gap o'rtasidan boshlanmaydi va
+    oxirgi varaq tugallangan gap bilan bitadi. Faqat teskari tartib shu
+    shartga to'liq mos kelsa — varaqlar almashtiriladi.
+    """
+    items = list(pages or [])
+    if len(items) < 2:
+        return items
+    texts = [str(page or "") for page, _reason in items]
+    forward = not _looks_continuation(texts[0]) and not _looks_open_end(texts[-1])
+    backward = not _looks_continuation(texts[-1]) and not _looks_open_end(texts[0])
+    if backward and not forward:
+        print("[check] varaqlar teskari tartibda keldi — to'g'rilandi", flush=True)
+        return list(reversed(items))
+    return items
+
+
 def _remember_pages(chat_id, images, message):
     if not images or message is None:
         _PAGES.pop(chat_id, None)
@@ -325,6 +365,7 @@ async def _flush_album(chat_id, token):
         return await _ocr_retry(data, lang, semaphore)
 
     pages = await asyncio.gather(*(read_page(data) for data in images))
+    pages = _order_pages(pages)
     text = "\n\n".join(page.strip() for page, _reason in pages
                         if page and page.strip())
     print(f"[check] albom: {len(images)} sahifa, {essay_checker.word_count(text)} so'z", flush=True)

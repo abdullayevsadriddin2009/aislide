@@ -13,3 +13,6 @@ firebase_key.json
 .venv/
 # Mini App vaqtinchalik fayllari
 mini/
+
+# Dizayn kartochkalari keshi (ish paytida yaratiladi)
+design_previews/

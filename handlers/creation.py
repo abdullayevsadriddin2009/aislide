@@ -205,32 +205,12 @@ async def _collect_images(topic, slides_content, total=5, lang="uz", budget=120)
     cover_urls, *pool_groups = (list(first_wave) + [[]] * 5)[:5]
     topic_pool = sorted(dict.fromkeys(url for group in pool_groups for url in (group or [])),
                         key=grade_rank)
-    # Har bir slayd uchun sarlavhadan tashqari uning asosiy entitetlari ham
-    # qidiriladi: "Tahlil va natijalar" kabi sarlavha o'zi bo'yicha foto
-    # topmaydi, Wikipedia taklif qilgan aniq nom esa mavzuning obyektiga olib
-    # boradi. Nomlar tarjima qilinmaydi — foydalanuvchi tilidagi Vikipediya
-    # bergan nomlar ishlatiladi.
-    guesses = await bounded(asyncio.gather(
-        *(related_keywords(title, lang, limit=4) for title in titles),
-        return_exceptions=True), "entitet qidiruvi", [], share=0.25)
-    used_terms = {str(query).casefold() for query in queries}
-    entity_budget = 12
-    slide_terms = []
-    for index, title in enumerate(titles):
-        terms = [title]
-        guess = guesses[index] if index < len(guesses) else None
-        if not isinstance(guess, Exception) and guess:
-            for term in guess:
-                candidate = re.sub(r"\s+", " ", str(term or "")).strip(" .,:;!?\"'")
-                if (len(candidate) < 5 or candidate.casefold() in used_terms
-                        or entity_budget <= 0):
-                    continue
-                used_terms.add(candidate.casefold())
-                terms.append(candidate)
-                entity_budget -= 1
-                if len(terms) >= 3:
-                    break
-        slide_terms.append(terms)
+    # Sarlavhalar o'z so'zi bilan qidiriladi — avvalgi tez holat. Har bir
+    # sarlavha uchun alohida Vikipediya "entitet" so'rovi (va undan keyingi
+    # qo'shimcha qidiruvlar) rasm bosqichini 1-2 daqiqaga cho'zardi. Mavzu
+    # bo'yicha keng havzasi (topic_pool) allaqachon bor, shuning uchun
+    # sarlavha o'z fotosini topmasa, o'sha havzadan mos rasm olinadi.
+    slide_terms = [[title] for title in titles]
 
     flat_searches = [search(term, term, 6) for terms in slide_terms for term in terms]
     flat_results = await bounded(asyncio.gather(*flat_searches), "slayd qidiruvi", [],
@@ -371,12 +351,10 @@ async def _collect_images(topic, slides_content, total=5, lang="uz", budget=120)
     # ko'rsatishi mumkin (shaxs nomidagi ko'cha, maktab binosi, gerb). Mos
     # bo'lmagan foto mavzuning boshqa fotosi bilan almashtiriladi; topilmasa
     # o'sha slaydda rasm qoldirilmaydi.
-    try:
-        import image_verify
-        verify_image = image_verify.verify
-    except Exception as exc:
-        print(f"[creation] vision tekshiruvi yuklanmadi: {exc}", flush=True)
-        verify_image = None
+    # Vision tekshiruvi o'chirilgan: har bir rasm uchun AI so'rovi ham
+    # vaqtni, ham bepul limitni yeb, qidiruvni sekinlashtirardi. Manbalar
+    # o'z teglari (A/B baho) bo'yicha ishonchli — avvalgi tez holat.
+    verify_image = None
     if verify_image is not None and time_left() < 25:
         # Vaqt tugagan bo'lsa, har bir rasm uchun AI so'rovi (va uning limiti)
         # behuda sarflanadi: yuklab olingan rasmlar o'zi qo'yiladi.
