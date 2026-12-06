@@ -3546,15 +3546,19 @@ def _failure(api, status, body, model=""):
     if "manzil API emas" in detail:
         _mark_api_dead(api, detail)
         # Yopilgan tunnel (eski AI_BASE_URL) bazada qolib, har so'rovda qayta
-        # sinaladi. Uni butunlay o'chirib qo'yamiz — admin panelda qayta yoqish
-        # mumkin, lekin u o'zi hech qachon navbatga qaytmaydi.
-        try:
-            import ai_pool
-            if api.get("key_id"):
-                ai_pool.deactivate_key(api["key_id"], detail)
-                _log(f"⏹ {api.get('name', 'API')} o'chirildi: manzil API emas")
-        except Exception:
-            pass
+        # sinaladi. Uni butunlay o'chirib qo'yamiz.
+        # Google kaliti vaqtinchalik 503/HTML qaytarsa o'chirilmaydi: kalit
+        # yaroqli bo'lishi mumkin (relay yoki Google bir zum ishlamadi), keyingi
+        # urinishda yana sinaladi.
+        base = str(api.get("base_url") or "").lower()
+        if "generativelanguage" not in base and api.get("type") != "google":
+            try:
+                import ai_pool
+                if api.get("key_id"):
+                    ai_pool.deactivate_key(api["key_id"], detail)
+                    _log(f"⏹ {api.get('name', 'API')} o'chirildi: manzil API emas")
+            except Exception:
+                pass
     low = detail.lower()
     if "location is not supported" in low:
         # Har bir model uchun bir xil 400 qaytadi: 3 ta Google kaliti × 7 model

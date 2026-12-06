@@ -164,6 +164,10 @@ def ensure():
                 if paused:
                     print(f"[ai_pool] {paused} ta o'lik manzil (tunnel/localhost) o'chirildi",
                           flush=True)
+                fixed = _relink_google_keys(con)
+                if fixed:
+                    print(f"[ai_pool] {fixed} ta Google kaliti relay manziliga ulandi",
+                          flush=True)
                 _SYNCED_PATHS.add(path)
             for key, value in CHAT_DEFAULTS.items():
                 con.execute("INSERT OR IGNORE INTO ai_settings(k,v) VALUES(?,?)", (key, value))
@@ -207,6 +211,27 @@ def _pause_dead_endpoints(con):
             con.execute("UPDATE ai_keys SET active=0 WHERE id=?", (row["id"],))
             paused += 1
     return paused
+
+
+def _relink_google_keys(con):
+    """Google kalitlarini relay manziliga ulaydi va qayta yoqadi.
+
+    Eski bazada kalit bloklangan generativelanguage manzili bilan saqlangan
+    bo'lishi mumkin; u «manzil API emas» xatosidan keyin o'chirilgan bo'ladi.
+    GOOGLE_BASE_URL qo'yilganda manzil shu yerga ko'chiriladi va kalit qayta
+    yoqiladi — aks holda relay ishlab turса ham Google butunlay ishlamaydi.
+    """
+    relay = str(getattr(config, "GOOGLE_BASE_URL", "") or "").strip()
+    if not relay:
+        return 0
+    changed = 0
+    rows = con.execute("SELECT id, base_url, active FROM ai_keys WHERE provider='google'")
+    for row in rows.fetchall():
+        if str(row["base_url"] or "").strip() != relay or not row["active"]:
+            con.execute("UPDATE ai_keys SET base_url=?, active=1, fails=0 WHERE id=?",
+                        (relay, row["id"]))
+            changed += 1
+    return changed
 
 
 def _env_keys():
@@ -404,6 +429,21 @@ def draft_error():
     return setting("draft_error", "")
 
 
+def _google_base(row_base):
+    """Google kaliti uchun ishlatiladigan manzil.
+
+    Bazada saqlangan eski manzil (hudud bloklangan generativelanguage yoki
+    yopilgan tunnel) GOOGLE_BASE_URL qo'yilganda ham qolib ketishi mumkin edi:
+    kalitlar «manzil API emas — HTML sahifa qaytardi» deb o'chirilardi, holbuki
+    kalitning o'zi yaroqli. Relay sozlangan bo'lsa — u ustuvor.
+    """
+    relay = str(getattr(config, "GOOGLE_BASE_URL", "") or "").strip()
+    if relay:
+        return relay
+    base = str(row_base or "").strip()
+    return base or _PROVIDER_BASE.get("google", "")
+
+
 def runtime_apis():
     """Faol kalitlar → `ai_api` kutgan provayder ro'yxati (xatolar bo'yicha tartib)."""
     # Admin panelda belgilangan modellar tartibi (asosiy model eng oldinda).
@@ -437,7 +477,8 @@ def runtime_apis():
         apis.append({
             "key_id": row["id"],
             "name": row["label"] or provider,
-            "base_url": row["base_url"] or _PROVIDER_BASE.get(provider, ""),
+            "base_url": (_google_base(row["base_url"]) if provider == "google"
+                         else (row["base_url"] or _PROVIDER_BASE.get(provider, ""))),
             "api_key": row["api_key"],
             "type": "google" if provider == "google" else "openai",
             "models": names,
