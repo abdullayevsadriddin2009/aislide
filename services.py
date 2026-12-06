@@ -65,8 +65,13 @@ def slide_body_count(slide_count):
 
 
 def slide_image_total(body_slides):
-    """Rasm yuklash byudjeti — bot ham, Mini App ham bir xil qiymat oladi."""
-    return min(12, max(5, _as_int(body_slides, 5)))
+    """Rasm yuklash byudjeti — bot ham, Mini App ham bir xil qiymat oladi.
+
+    Har bir kontent slaydiga foto kerak: 20 slaydli taqdimotda 17 ta slayd
+    bo'ladi, shuning uchun yuqori chegara ham shunga mos. Vision tekshiruvi
+    olib tashlangani uchun yig'ish tez — byudjet vaqtidan oshib ketmaydi.
+    """
+    return min(20, max(5, _as_int(body_slides, 5)))
 
 
 def document_pages(service, options):
