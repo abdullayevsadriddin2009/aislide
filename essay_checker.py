@@ -3154,23 +3154,26 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
     if len(body) < 40:
         return None
     body = body[:MAX_CHARS]
-    cache_id = ""
+    # Kesh kaliti har doim bo'ladi: manba (fayl/rasm) berilmasa — matnning
+    # o'zidan olinadi. Shu tufayli bir xil esse qayta yuborilganda (matn
+    # ko'rinishida ham) aynan o'sha hisobot qaytadi va ball o'zgarmaydi.
     if cache_key:
-        cache_id = hashlib.sha1(
-            f"{cache_key}|{lang}|{topic}|{int(bool(from_image))}".encode(
-                "utf-8", "ignore")).hexdigest()
-        cached = _cache_get(cache_id)
-        if cached:
-            print("[check] bir xil ish — saqlangan natija qaytarildi", flush=True)
-            return cached
-        # Xotiradagi kesh Render qayta ishga tushganda yo'qoladi: hisobot
-        # Firestore'dan ham olinadi, aks holda bir xil ish boshqacha baholanardi.
-        persisted = await _fb_cache_get(cache_id)
-        if persisted:
-            _cache_put(cache_id, persisted)
-            print("[check] bir xil ish — Firebase'dan saqlangan natija qaytarildi",
-                  flush=True)
-            return persisted
+        source = f"{cache_key}|{lang}|{topic}|{int(bool(from_image))}"
+    else:
+        source = f"text:{_flat_text(body)}|{lang}|{topic}|{int(bool(from_image))}"
+    cache_id = hashlib.sha1(source.encode("utf-8", "ignore")).hexdigest()
+    cached = _cache_get(cache_id)
+    if cached:
+        print("[check] bir xil ish — saqlangan natija qaytarildi", flush=True)
+        return cached
+    # Xotiradagi kesh Render qayta ishga tushganda yo'qoladi: hisobot
+    # Firestore'dan ham olinadi, aks holda bir xil ish boshqacha baholanardi.
+    persisted = await _fb_cache_get(cache_id)
+    if persisted:
+        _cache_put(cache_id, persisted)
+        print("[check] bir xil ish — Firebase'dan saqlangan natija qaytarildi",
+              flush=True)
+        return persisted
     data = await _request_report(body, topic, lang, from_image=from_image)
     if not data:
         print("[check] AI hisobot bermadi — halol «baholab bo'lmadi» qaytadi", flush=True)
@@ -3228,7 +3231,7 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
                     candidate = normalize_report(merged_data, body, lang, topic,
                                                  from_image=from_image)
                 report = candidate
-    if cache_id and report and not report.get("not_graded"):
+    if report and not report.get("not_graded"):
         _cache_put(cache_id, report)
         await _fb_cache_put(cache_id, report)
     return report

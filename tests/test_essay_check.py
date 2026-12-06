@@ -13,6 +13,12 @@ CYRILLIC_TEXT = " ".join(["Бугунги кунда таълим тизими �
 
 
 class EssayCheckerTest(unittest.TestCase):
+    def setUp(self):
+        # Hisobot endi matn bo'yicha ham keshlanadi (bir xil esse — bir xil
+        # ball). Testlar ketma-ket bir xil matnni ishlatadi, shuning uchun
+        # har bir test toza kesh bilan boshlanadi.
+        ec._REPORT_CACHE.clear()
+
     def _docx(self, paragraphs):
         from docx import Document
         document = Document()
