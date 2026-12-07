@@ -236,7 +236,7 @@ def _file_key(data):
     return "file:" + hashlib.sha256(data).hexdigest()
 
 
-_OCR_RETRY_WAITS = (20, 40)
+_OCR_RETRY_WAITS = (12, 25)
 
 
 async def _ocr_retry(data, lang, semaphore=None):
@@ -268,6 +268,12 @@ async def _ocr_retry(data, lang, semaphore=None):
             return text, reason
         if reason != "unavailable":
             # Rasm haqiqatan bo'sh/o'qilmaydigan: qayta urinish foydasiz.
+            return text, reason
+        if attempt < len(_OCR_RETRY_WAITS) and not essay_checker.has_live_readers():
+            # Barcha o'quvchi kalitlar kunlik limitda: 12s+25s kutish faqat
+            # vaqtni yo'qotadi (Render logida shu holat 5-6 daqiqa davom etgan).
+            print("[check] rasm o'qish kalitlari limitda — qayta urinilmaydi",
+                  flush=True)
             return text, reason
         if attempt < len(_OCR_RETRY_WAITS):
             print(f"[check] sahifa o'qilmadi (xizmat band) — "
@@ -357,7 +363,9 @@ async def _flush_album(chat_id, token):
             await waiting.edit_text(t("check_waiting", lang))
         except Exception:
             waiting = await message.answer(t("check_waiting", lang))
-    semaphore = asyncio.Semaphore(2)
+    # Uch sahifa bir vaqtda o'qiladi: to'liq o'qish uchun o'zaro kutish
+    # (2 tada 4 varaq = 2 navbat) tekshiruvni sun'iy ravishda cho'zardi.
+    semaphore = asyncio.Semaphore(3)
 
     async def read_page(data):
         # Har bir sahifa o'zi qayta urinadi: baho faqat barcha sahifalar

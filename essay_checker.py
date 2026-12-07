@@ -52,7 +52,11 @@ MIN_OCR_WORDS = 25         # bundan kam o'qilgan rasm — to'liq o'qilmagan bo'l
 # o'tadi va hech kim xato ko'rmaydi.
 OCR_CONCURRENCY = 3
 ANALYZE_CONCURRENCY = 4
-OCR_ENOUGH_WORDS = 100     # shu hajmdan keyin boshqa modelni sinash shart emas
+OCR_ENOUGH_WORDS = 160     # shu hajmdan keyin boshqa modelni sinash shart emas
+# Bir sahifa o'qish uchun umumiy vaqt chegarasi. Bevosita 429 olgan kalitning
+# modellari navbat bilan sinalganda sahifa daqiqalab osilib qolardi: har bir
+# model javob bermasa to'liq timeout'gacha kutilardi.
+OCR_PAGE_DEADLINE = 75
 VISION_MAX_TOKENS = 8192
 SCALE_MAX = 75             # rasmiy: 24 ballik natija 75 ballik shkalaga o'tkaziladi
 # Bir xil ish qayta yuborilganda ball 6-7 punktga o'zgarib ketmasligi uchun
@@ -160,12 +164,11 @@ VISION_MODELS = ("gemini-2.5-flash", "gemini-flash-lite-latest",
 # bilan o'qiladi. Bu modellar OpenAI-mos `/chat/completions` orqali rasm qabul
 # qiladi, shuning uchun bitta so'rov formati yetarli.
 CHAT_VISION_MODELS = {
-    # Groq'da rasmni faqat llama-4 modellari ko'radi. `qwen/qwen3.8-27b`,
-    # `allam-2-7b`, `gpt-oss` — matn modellari: ularni rasm uchun sinash
-    # 429/400 olib, haqiqiy rasm modeliga navbat qoldirmaydi (Render logida
-    # «vision qwen/qwen3.8-27b: 429» — shu edi).
-    "groq": ("meta-llama/llama-4-scout-17b-16e-instruct",
-             "meta-llama/llama-4-maverick-17b-128e-instruct"),
+    # Groq llama-4 modellarini 2026-yil iyulda butunlay o'chirdi (logda
+    # «model ... does not exist» — HTTP 404). Hozir rasmni `qwen/qwen3.8-27b`
+    # ko'radi (Groq hujjatlari: vision/OCR); `gpt-oss` va `allam` — matn
+    # modellari, ularni rasm uchun sinash bekorga so'rov.
+    "groq": ("qwen/qwen3.8-27b",),
     "cloudflare": ("@cf/meta/llama-3.2-11b-vision-instruct",
                    "@cf/mistralai/mistral-small-3.1-24b-instruct",
                    "@cf/llava-hf/llava-1.5-7b-hf"),
@@ -175,7 +178,10 @@ CHAT_VISION_MODELS = {
     "openai": ("gpt-4o-mini",),
 }
 # Bir sahifa uchun jami urinish byudjeti (barcha provayderlar bo'yicha).
-OCR_BUDGET = 8
+# 8 ta so'rov bitta sahifada bepul kvotani yeb qo'yardi; natijada keyingi
+# sahifalar o'qilmay «so'z soni noto'g'ri» bo'lardi.
+OCR_BUDGET = 4
+OCR_PAGE_TIMEOUT = 50      # bitta model so'rovi (ilgari 90s edi)
 
 _LABELS = {
     "uz": {
@@ -401,7 +407,9 @@ def decode_text(data):
 
 
 # Apostrof bilan yozilgan o'zbek so'zlari (to'rt, bo'lib) bitta so'z sanaladi.
-_WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2018\u2019\u02bb\u02bc][^\W\d_]+)*", re.UNICODE)
+# Raqamlar ham so'z sifatida sanaladi («2026», «100»): ilgari ular tushib
+# qolib, so'zlar soni har doim kam chiqardi.
+_WORD_RE = re.compile(r"[^\W_]+(?:['\u2018\u2019\u02bb\u02bc][^\W_]+)*", re.UNICODE)
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 _LATIN_RE = re.compile(r"[A-Za-z\u00C0-\u024F]")
 
@@ -813,6 +821,14 @@ _VISION_SKIP = {}
 # Butun kalit uchun tanaffus (hudud cheklovi, balans): model nomi jonli
 # katalogdan kelgan bo'lsa ham bu kalit sinalmaydi.
 _VISION_ROW_SKIP = {}
+# Model butunlay mavjud emas (HTTP 404/410) yoki provayder uni ko'rmaydi:
+# bunday modelni boshqa kalitlarda ham sinash bekorga — ular ham 404 beradi
+# (logda Groq'dagi 4 kalit × 2 model = 8 ta behuda so'rov shu edi).
+_VISION_MODEL_SKIP = {}
+
+
+def _vision_model_key(row, model):
+    return f"*|{str(row.get('provider') or '')}|{str(model or '')}"
 
 
 def _vision_row_skipped(row):
@@ -831,13 +847,15 @@ def _vision_key(row, model):
 
 
 def _vision_skipped(row, model):
-    entry = _VISION_SKIP.get(_vision_key(row, model))
-    if not entry:
-        return False
-    if time.time() >= entry[0]:
-        _VISION_SKIP.pop(_vision_key(row, model), None)
-        return False
-    return True
+    for key in (_vision_key(row, model), _vision_model_key(row, model)):
+        entry = _VISION_SKIP.get(key)
+        if not entry:
+            continue
+        if time.time() >= entry[0]:
+            _VISION_SKIP.pop(key, None)
+            continue
+        return True
+    return False
 
 
 def _vision_fail(row, model, status, body):
@@ -849,6 +867,15 @@ def _vision_fail(row, model, status, body):
         key_level = True
     elif status == 402 or "insufficient balance" in low:
         seconds, reason = 6 * 3600, "balans tugagan"
+        key_level = True
+    elif status == 429 and ("daily free allocation" in low
+                            or "used up your daily" in low
+                            or "daily limit" in low):
+        # Cloudflare «you have used up your daily free allocation of 10 000
+        # neurons» — bu daqiqalik emas, KUNLIK limit. Uni 90s lik tanaffus deb
+        # hisoblash har 20-40 sekundda qayta urinishga olib kelardi: tekshiruv
+        # bir necha daqiqaga cho'zilib, oxirida «sahifa o'qilmadi» chiqardi.
+        seconds, reason = 3600, "kunlik bepul limit tugagan"
         key_level = True
     elif status == 429:
         minute = ("perminute" in low or "per minute" in low or "per_minute" in low)
@@ -875,6 +902,10 @@ def _vision_fail(row, model, status, body):
     else:
         return
     _VISION_SKIP[_vision_key(row, model)] = (time.time() + seconds, reason)
+    if status in (404, 410) or "no longer available" in low:
+        _VISION_MODEL_SKIP[_vision_model_key(row, model)] = (time.time() + seconds,
+                                                             reason)
+        _VISION_SKIP[_vision_model_key(row, model)] = (time.time() + seconds, reason)
     if key_level:
         # Hudud cheklovi/balans kalitning barcha modellariga tegishli: qolgan
         # 6-7 modelni sinab, har biriga bir xil 400 olish bekorga so'rov.
@@ -914,6 +945,7 @@ def clear_vision_skips():
     """
     _VISION_SKIP.clear()
     _VISION_ROW_SKIP.clear()
+    _VISION_MODEL_SKIP.clear()
 
 
 async def _vision_post(url, payload, total=90):
@@ -1076,10 +1108,10 @@ async def _chat_vision_call(row, model, image_data, mime, prompt, total=120):
     return text, truncated, True
 
 
-async def _page_call(row, model, kind, data, mime, prompt, total=90):
+async def _page_call(row, model, kind, data, mime, prompt, total=OCR_PAGE_TIMEOUT):
     """Sahifa so'rovini provayder turiga qarab yuboradi."""
     if kind == "chat":
-        return await _chat_vision_call(row, model, data, mime, prompt)
+        return await _chat_vision_call(row, model, data, mime, prompt, total=total)
     return await _vision_call(row, model, data, mime, prompt, total=total)
 
 
@@ -1178,7 +1210,7 @@ async def _read_full_page(row, model, data, mime, prompt, kind="google",
     # tinish belgisi bilan tugagan matn tugallangan. Aks holda «Sinov vaqti
     # 05:21:44» kabi oxirgi qator davom so'roviga sabab bo'lib, model butun
     # matnni qaytadan yozardi (30 so'zli esse 73 so'z bo'lib, bahosi buzilardi).
-    while (text and rounds == 0 and extra_rounds < 2 and word_count(text) >= 20
+    while (text and rounds == 0 and extra_rounds < 1 and word_count(text) >= 20
            and str(text).rstrip()[-1:].isalpha()):
         extra_rounds += 1
         tail_prompt = (f"{prompt}\n\n{_CONTINUE_PROMPT}\n\n"
@@ -1338,6 +1370,10 @@ def _rotate_image(data, angle):
         return None
 
 
+_LIVE_MODELS_CACHE = {}
+_LIVE_MODELS_TTL = 3600
+
+
 async def _live_vision_models(row):
     """Google kalitining jonli model ro'yxati (nomi eskirgan bo'lsa ham).
 
@@ -1345,6 +1381,12 @@ async def _live_vision_models(row):
     endi mavjud bo'lmagan nom qolsa, OCR butunlay ishlamay qolardi — shuning
     uchun avval provayder katalogidan haqiqiy flash modellari olinadi.
     """
+    # Kalitning model ro'yxati har sahifada qayta so'ralardi: 3 sahifa ×
+    # 3 kalit = 9 ta ortiqcha HTTP so'rov, har biri sekin javob berishi mumkin.
+    cache_key = f"{(row.get('name') or '')}|{hash(str(row.get('api_key') or ''))}"
+    cached = _LIVE_MODELS_CACHE.get(cache_key)
+    if cached and time.time() - cached[1] < _LIVE_MODELS_TTL:
+        return list(cached[0])
     try:
         import ai_api
         ref = {
@@ -1354,9 +1396,27 @@ async def _live_vision_models(row):
             "type": "google",
             "models": [],
         }
-        return await ai_api._models_for_api(ref)
+        models = await ai_api._models_for_api(ref)
+        if models:
+            _LIVE_MODELS_CACHE[cache_key] = (list(models), time.time())
+        return models
     except Exception:
         return []
+
+
+def has_live_readers():
+    """Hozir rasm o'qiy oladigan kalit bormi (kvota/balans chetlatishlaridan keyin).
+
+    Hamma kalit kunlik limitda bo'lsa, 20s va 40s kutib qayta urinish faqat
+    vaqtni yo'qotadi: foydalanuvchi darhol halol xabar olishi kerak.
+    """
+    try:
+        for row in _vision_rows():
+            if not _vision_row_skipped(row):
+                return True
+    except Exception:
+        return True
+    return False
 
 
 def _vision_candidates(models):
@@ -1527,7 +1587,7 @@ async def _mistral_ocr(data):
     }
     try:
         async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=120)) as session:
+                timeout=aiohttp.ClientTimeout(total=60)) as session:
             async with session.post("https://api.mistral.ai/v1/ocr", json=payload,
                                     headers={"Authorization": f"Bearer {key}"}) as resp:
                 if resp.status != 200:
@@ -1607,6 +1667,28 @@ async def vision_self_test():
     return f"🖼 Rasm (vision): ishlamaydi — {reason}, {spent}s"
 
 
+_PAGE_END = (".", "!", "?", "…", "»", '"', ")")
+
+
+def _good_enough(text):
+    """Sahifa to'liq o'qildi deb hisoblash mumkinmi.
+
+    Har bir qo'shimcha model — bitta bepul so'rov. Javob tugallangan gap bilan
+    bitib, matn yetarlicha uzun bo'lsa, boshqa modelni sinash shart emas:
+    ilgari 8 ta so'rov ketib, kvota tugab, keyingi sahifalar yarim o'qilardi.
+    """
+    body = str(text or "").strip()
+    if not body:
+        return False
+    # Oxiridagi sahifa raqami yoki «X8d» kabi belgi tugallangan gapni
+    # ko'rsatmaydi — ular hisobga olinmaydi.
+    body = re.sub(r"(?:\s*\n\s*[\w\d]{1,4})+$", "", body).rstrip()
+    words = word_count(body)
+    if words >= OCR_ENOUGH_WORDS:
+        return True
+    return words >= 90 and body.endswith(_PAGE_END)
+
+
 async def ocr_image(image_data, lang="uz"):
     """Rasmdagi matnni to'liq o'qib beradi.
 
@@ -1644,12 +1726,16 @@ async def ocr_image(image_data, lang="uz"):
     # Jami urinish byudjeti cheklangan: bitta sahifa uchun 8 ta so'rovdan
     # ko'proq ketmaydi, aks holda bepul kvotalar bir vaqtda tugaydi.
     budget = OCR_BUDGET
+    # Sahifa umuman javob bermaydigan kalitlarga urilib qolmasin: umumiy vaqt
+    # chegarasi. Har bir model sinalib, 50s kutish bilan 3-4 daqiqa ketardi.
+    started = time.time()
     # Ochilgan daftar surati: qatorlar o'rtadagi buklama orqali aralashib
     # ketmasligi uchun chap va o'ng sahifa alohida o'qiladi.
     spread = split_spread(data)
     spread_done = False
     for index, (row, model, kind) in enumerate(pairs):
-        if budget <= 0 or word_count(best) >= OCR_ENOUGH_WORDS:
+        if budget <= 0 or _good_enough(best) or \
+                time.time() - started > OCR_PAGE_DEADLINE:
             break
         if _vision_skipped(row, model) or _vision_row_skipped(row):
             # Butun kalit chetlatilgan bo'lsa (kvota/balans), qolgan modellarini
@@ -1679,22 +1765,6 @@ async def ocr_image(image_data, lang="uz"):
             served_any = served_any or full_served
             if word_count(full_text) > word_count(text):
                 text, served = full_text, full_served
-            # Yon yotgan varaqni to'g'ri holatga burab ham o'qiymiz: landshaft
-            # suratdagi qatorlar vertikal bo'lsa, model ularni deyarli o'qimaydi.
-            for angle in (90, 270, 180):
-                if word_count(text) >= 160 or budget <= 0:
-                    break
-                rotated = _rotate_image(data, angle)
-                if not rotated:
-                    break
-                budget -= 1
-                rot_text, rot_served = await _ocr_page(row, model, rotated,
-                                                       "image/jpeg", kind=kind)
-                served_any = served_any or rot_served
-                if word_count(rot_text) > word_count(text):
-                    text, served = rot_text, rot_served
-                    print(f"[check] OCR {angle}° burilgan varaqda to'liqroq: "
-                          f"{word_count(text)} so'z", flush=True)
         else:
             # Model limitga ursa, shu sahifaning davomi keyingi modelda o'qiladi.
             text, served = await _ocr_page(row, model, data, mime, kind=kind,
@@ -1707,11 +1777,11 @@ async def ocr_image(image_data, lang="uz"):
             if word_count(best) >= MIN_OCR_WORDS and kind == "google":
                 _VISION_LAST["key"] = str(row.get("name") or "")
                 _VISION_LAST["model"] = model
-            if spread and word_count(best) >= OCR_ENOUGH_WORDS:
+            if spread and _good_enough(best):
                 # Daftar ikki sahifada tartib bilan o'qildi: boshqa modelda
                 # butun rasm qayta o'qilsa, qatorlar yana aralashadi.
                 break
-    if word_count(best) >= OCR_ENOUGH_WORDS:
+    if _good_enough(best):
         if _looks_reversed(best):
             best = _unreverse(best)
             print("[check] OCR matni teskari tartibda edi — to'g'rilandi",
@@ -1726,7 +1796,7 @@ async def ocr_image(image_data, lang="uz"):
     rotate_row = best_row or last_row
     rotate_model = best_model or last_model
     rotate_kind = best_kind if best_row else last_kind
-    if rotate_row and served_any and word_count(best) < OCR_ENOUGH_WORDS:
+    if rotate_row and served_any and word_count(best) < MIN_OCR_WORDS:
         for angle in (90, 270, 180):
             if _vision_skipped(rotate_row, rotate_model):
                 break
@@ -1740,7 +1810,7 @@ async def ocr_image(image_data, lang="uz"):
                 best = text
                 print(f"[check] OCR {angle}° burilgan rasmda yaxshiroq: "
                       f"{word_count(best)} so'z", flush=True)
-            if word_count(best) >= OCR_ENOUGH_WORDS:
+            if word_count(best) >= MIN_OCR_WORDS:
                 break
     # Sahifa butun holda o'qilmadi: yarim sahifalarda harflar kattaroq ko'rinadi.
     # Qo'lyozma uchun bu eng samarali zaxira yo'l.
