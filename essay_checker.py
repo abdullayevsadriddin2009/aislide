@@ -169,8 +169,11 @@ CHAT_VISION_MODELS = {
     # ko'radi (Groq hujjatlari: vision/OCR); `gpt-oss` va `allam` — matn
     # modellari, ularni rasm uchun sinash bekorga so'rov.
     "groq": ("qwen/qwen3.8-27b",),
-    "cloudflare": ("@cf/meta/llama-3.2-11b-vision-instruct",
-                   "@cf/mistralai/mistral-small-3.1-24b-instruct",
+    # Tartib sifat bo'yicha: katta model qo'lyozmani aniqroq o'qiydi. Kichik
+    # (11B/7B) modellar serverda birinchi sinalganda «garatib», «aytishmogdo»
+    # kabi buzilgan matn qaytargan va AI o'sha matnga 0 ball qo'ygan.
+    "cloudflare": ("@cf/mistralai/mistral-small-3.1-24b-instruct",
+                   "@cf/meta/llama-3.2-11b-vision-instruct",
                    "@cf/llava-hf/llava-1.5-7b-hf"),
     "mistral": ("pixtral-12b-2409", "pixtral-large-latest"),
     "openrouter": ("google/gemini-2.5-flash", "qwen/qwen2.5-vl-72b-instruct"),
@@ -1426,8 +1429,20 @@ def has_live_readers():
 
 
 # Bepul limiti alohida va javobi tez bo'lgan o'quvchilar: esse tekshiruvi
-# shulardan boshlanadi, Google oxirida qoladi.
-_OCR_FIRST_PROVIDERS = ("cloudflare", "groq")
+# shulardan boshlanadi, Google oxirida qoladi. Groq birinchi, chunki uning
+# vision modeli (qwen3.8-27b) qo'lyozmani Cloudflare'ning 11B/7B modellaridan
+# ancha to'g'ri o'qiydi; tartib teskari bo'lganda mayda qo'lyozma buzilib
+# o'qilib, esse «mantiqsiz matn» deb 0 ball olgan.
+_SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*b\b", re.IGNORECASE)
+
+
+def _model_strength(model):
+    """Model nomidagi parametr hajmi («qwen3.8-27b» → 27). Nomi noma'lum — 0."""
+    sizes = [float(size) for size in _SIZE_RE.findall(str(model or ""))]
+    return max(sizes) if sizes else 0.0
+
+
+_OCR_FIRST_PROVIDERS = ("groq", "cloudflare")
 
 
 def _vision_candidates(models):
@@ -1682,6 +1697,11 @@ async def _ocr_candidates(rows):
         for group in groups:
             if index < len(group):
                 pairs.append(group[index])
+    # Sifat birinchi: model nomidagi parametr hajmi kattaroq bo'lsa, u oldin
+    # sinaladi (27B → 24B → 11B → 7B). Ilgari tartib faqat provayderga bog'liq
+    # edi va kichik model birinchi bo'lib 160 so'z yig'ib, qolgan modellar
+    # sinalmay qolardi. Gemini nomlarida hajm yo'q — ular oxirida qoladi.
+    pairs.sort(key=lambda pair: _model_strength(pair[1]), reverse=True)
     return pairs
 
 
@@ -2001,6 +2021,11 @@ async def ocr_image(image_data, lang="uz"):
         print("[check] OCR matni teskari tartibda edi — to'g'rilandi",
               flush=True)
     _ocr_cache_put(cache_key, best)
+    if str(best or "").strip():
+        # Qaysi model o'qiganini bilish keyingi nosozlikni topishni
+        # osonlashtiradi (zaif modelning buzilgan matni 0 ballga sabab bo'lgan).
+        print(f"[check] OCR manbasi: {best_model or '—'} — {word_count(best)} so'z",
+              flush=True)
     if not str(best or "").strip():
         LAST_OCR_REASON = "empty" if served_any else "unavailable"
     return best
@@ -2886,7 +2911,15 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     elif topic and data.get("topic_match") is False:
         flags.append("offtopic")
     elif data.get("plagiarism_suspected") is True:
-        flags.append("copied")
+        # Qo'lyozma surati hech qanday manba bilan solishtirilmaydi: model bu
+        # ayblovni faqat matn tushunarsiz bo'lgani uchun aytadi. Shunda yaxshi
+        # esse «ko'chirilgan» bo'lib 2 ball olardi va bandlar bahosi yo'qolardi
+        # (logda: 554 so'z, barcha band 0, «ko'chirilgan» — 2/24).
+        if from_image:
+            print("[check] suratdagi ishga «ko'chirilgan» qoidasi qo'llanmadi",
+                  flush=True)
+        else:
+            flags.append("copied")
 
     if flags and flags[0] in ("blank", "notask", "cyrillic"):
         total = 0
@@ -3395,9 +3428,22 @@ async def _request_details(body, topic, lang, report, from_image=False):
 
 
 def _unscored(report):
-    """Matn yaroqli, lekin AI barcha bandlarga 0 qo'ygan — ishonchsiz natija."""
-    return (float(report.get("total") or 0) == 0
-            and not report.get("flags")
+    """Matn yaroqli, lekin AI barcha bandlarga 0 qo'ygan — ishonchsiz natija.
+
+    Faqat matnning o'zi baholanmagan holatlar istisno: varaq bo'sh, faqat
+    kirish yozilgan, kirill alifbosi va hajm bo'yicha «0/2 ball» qoidalari —
+    ularda bandlar haqiqatan 0 bo'ladi. «Ko'chirilgan» yoki «mavzuga mos emas»
+    bayrog'i bunday tekshiruvga to'sqinlik qilmasligi kerak: logda aynan shu
+    sabab bilan 12 bandning hammasi 0 bo'lgan javob qayta so'ralmay qolgan va
+    foydalanuvchi «2/24, ko'chirilgan» degan noto'g'ri hisobot olgan.
+    """
+    settled = {"blank", "notask", "cyrillic", "short", "ocr_short", "offtopic"}
+    flags = {flag for flag in (report.get("flags") or []) if flag != "estimated"}
+    # Bandlar yig'indisi ko'riladi, «total» emas: «ko'chirilgan» qoidasi jami
+    # 2 qilib qo'yadi, lekin bandlarning hammasi 0 bo'lsa javob ishonchsiz.
+    bands = sum(float(value or 0) for value in (report.get("scores") or {}).values())
+    return (bands == 0
+            and not (flags & settled)
             and int(report.get("word_count") or 0) >= MIN_WORDS)
 
 

@@ -256,8 +256,8 @@ class VisionOrderTest(unittest.TestCase):
         essay_checker._VISION_PROBE.clear()
         self.assertEqual([row["name"] for row in ordered], ["A", "C", "B"])
 
-    def test_cloudflare_and_groq_come_before_google(self):
-        """Google relay'i yiqilganda sahifa avval Cloudflare/Groq'da o'qiladi."""
+    def test_groq_and_cloudflare_come_before_google(self):
+        """Google relay'i yiqilganda sahifa avval Groq/Cloudflare'da o'qiladi."""
         essay_checker._VISION_PROBE.clear()
         essay_checker.clear_vision_skips()
         fake_keys = [
@@ -270,7 +270,8 @@ class VisionOrderTest(unittest.TestCase):
                                return_value=fake_keys):
             rows = essay_checker._vision_rows()
         names = [row["name"] for row in rows]
-        self.assertEqual(names[:2], ["Cloudflare", "Groq"])
+        # Groq birinchi: uning vision modeli qo'lyozmani aniqroq o'qiydi.
+        self.assertEqual(names[:2], ["Groq", "Cloudflare"])
         self.assertEqual(names[-1], "Google AI 1")
 
 

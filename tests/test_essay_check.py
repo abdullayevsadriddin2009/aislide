@@ -43,6 +43,18 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(ec.decode_text("Salom dunyo".encode("cp1251")), "Salom dunyo")
         self.assertEqual(ec.decode_text("Şahar".encode("utf-8")), "Şahar")
 
+    def test_ocr_candidates_prefer_bigger_models(self):
+        keys = [{"label": "Cloudflare", "provider": "cloudflare"},
+                {"label": "Groq", "provider": "groq"}]
+        with mock.patch.object(ec.ai_pool, "keys", return_value=keys):
+            rows = ec._vision_rows()
+        pairs = asyncio.run(ec._ocr_candidates(rows))
+        models = [model for _row, model, _kind in pairs]
+        # Kichik model 160 so'z yig'ib, kattasi sinalmay qolmasin.
+        self.assertEqual(models[0], "qwen/qwen3.8-27b")
+        self.assertGreater(ec._model_strength(models[0]),
+                           ec._model_strength("@cf/llava-hf/llava-1.5-7b-hf"))
+
     def test_twelve_bands_with_two_points_each(self):
         report = self._report()
         self.assertEqual(len(ec.CRITERIA), 12)
@@ -372,6 +384,30 @@ class EssayCheckerTest(unittest.TestCase):
         report = self._report({"plagiarism_suspected": True})
         self.assertIn("copied", report["flags"])
         self.assertEqual(report["total"], 2)
+
+    def test_handwritten_photo_is_not_marked_as_copied(self):
+        # Qo'lyozma suratini manba bilan solishtirib bo'lmaydi: model bu
+        # ayblovni matn tushunarsiz bo'lganda aytadi va yaxshi esse 2 ball olib
+        # qolardi.
+        data = {"plagiarism_suspected": True}
+        report = ec.normalize_report(
+            dict(data, scores={key: 2 for key in ec.CRITERIA_KEYS}),
+            LONG_TEXT, "uz", "", from_image=True)
+        self.assertNotIn("copied", report["flags"])
+        self.assertEqual(report["total"], 24)
+
+    def test_all_zero_answer_with_copied_flag_is_retried(self):
+        # Logda: 554 so'zli matnga 12 bandning hammasi 0 va «ko'chirilgan»
+        # bayrog'i — bunday javob ishonchsiz, qayta so'ralishi kerak.
+        report = ec.normalize_report(
+            {"scores": {key: 0 for key in ec.CRITERIA_KEYS},
+             "plagiarism_suspected": True}, LONG_TEXT, "uz", "")
+        self.assertIn("copied", report["flags"])
+        self.assertTrue(ec._unscored(report))
+        # Rasmiy «0/2 ball» qoidalarida bandlar haqiqatan 0 bo'ladi.
+        short = self._report(text="Qisqa matn.")
+        self.assertIn("short", short["flags"])
+        self.assertFalse(ec._unscored(short))
 
     def test_only_introduction_gets_zero(self):
         report = self._report({"sections": {"kirish": True, "asosiy": False, "xulosa": False}})
