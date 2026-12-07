@@ -899,6 +899,11 @@ def _vision_fail(row, model, status, body):
         seconds, reason = 900, "model yoki kalit javob bermadi"
     elif status in (500, 502, 503, 504, 529):
         seconds, reason = 120, "model vaqtincha band"
+        # Google so'rovlari bitta relay orqali ketadi: relay 503 qaytarsa,
+        # kalitning QOLGAN modellari ham xuddi shu 503'ni beradi. Logda shu
+        # sabab bitta sahifa 8 ta modelni navbat bilan sinab, 1 daqiqadan
+        # ko'proq vaqt yo'qotardi.
+        key_level = _is_google_row(row)
     else:
         return
     _VISION_SKIP[_vision_key(row, model)] = (time.time() + seconds, reason)
@@ -926,13 +931,14 @@ def clear_soft_vision_skips():
     tozalanadi.
     """
     now = time.time()
-    for key, entry in list(_VISION_SKIP.items()):
-        try:
-            until = float(entry[0])
-        except (TypeError, IndexError):
-            continue
-        if 0 < until - now <= 300:
-            _VISION_SKIP.pop(key, None)
+    for table in (_VISION_SKIP, _VISION_ROW_SKIP):
+        for key, entry in list(table.items()):
+            try:
+                until = float(entry[0])
+            except (TypeError, IndexError):
+                continue
+            if 0 < until - now <= 300:
+                table.pop(key, None)
 
 
 def clear_vision_skips():
@@ -1419,6 +1425,11 @@ def has_live_readers():
     return False
 
 
+# Bepul limiti alohida va javobi tez bo'lgan o'quvchilar: esse tekshiruvi
+# shulardan boshlanadi, Google oxirida qoladi.
+_OCR_FIRST_PROVIDERS = ("cloudflare", "groq")
+
+
 def _vision_candidates(models):
     """Sinash tartibi: eng yaxshi model birinchi, keyin kalitdagi qolganlar."""
     ordered = [model for model in VISION_MODELS if not models or model in models]
@@ -1510,6 +1521,7 @@ def _model_rank(model):
 _VISION_PROBE = {}
 _VISION_PROBE_TTL = 600
 _PROBE_LOCK = None
+_PROBE_TASKS = set()
 
 
 def _probe_ordered(rows):
@@ -1527,14 +1539,16 @@ def _probe_ordered(rows):
 
 
 def _vision_rows():
-    """Rasm o'qiy oladigan faol kalitlar: Google birinchi, keyin boshqalar.
+    """Rasm o'qiy oladigan faol kalitlar: Cloudflare va Groq birinchi, Google oxirida.
 
-    Google qo'lyozmani eng yaxshi o'qiydi, lekin kalit hudud cheklovi (HTTP 400
-    «User location is not supported») yoki kvota sababli ishlamasligi mumkin.
-    Shunda Groq/Cloudflare kabi vision modellari ishlatiladi — aks holda bitta
-    kalitning cheklovi butun esse tekshiruvini to'xtatardi.
+    Google qo'lyozmani eng yaxshi o'qiydi, lekin Render IP'sidan relay orqali
+    ishlaydi va relay yiqilganda (HTTP 503) har model navbatma-navbat sinaladi:
+    logda bitta sahifa 8 ta Google modeliga urilib, Cloudflare/Groq'ga navbat
+    yetmasdi. Shuning uchun avval Cloudflare va Groq sinaladi; ularning bepul
+    limiti tugagan bo'lsa (kalit darajasida chetlatilgan bo'lsa), Google
+    ishlatiladi. Google kalitlari oxirgi probe natijasi bo'yicha tartiblanadi.
     """
-    google, other = [], []
+    first, other, google = [], [], []
     try:
         for item in ai_pool.keys(active_only=True):
             # `ai_pool.keys` bazadagi qatorlarni qaytaradi: ularda `label` bor,
@@ -1552,18 +1566,20 @@ def _vision_rows():
             if provider == "google" or "generativelanguage" in base:
                 google.append(row)
             elif provider in CHAT_VISION_MODELS:
-                other.append(row)
+                (first if provider in _OCR_FIRST_PROVIDERS else other).append(row)
     except Exception as exc:
         print(f"[check] AI kalitlari olinmadi: {exc}", flush=True)
-    return _probe_ordered(_prefer_last_model(google)) + other
+    first.sort(key=lambda row: _OCR_FIRST_PROVIDERS.index(
+        str(row.get("provider") or "")))
+    return first + other + _probe_ordered(_prefer_last_model(google))
 
 
 async def _probe_one(row):
     """Bitta Google kaliti hozir javob beradimi (1 tokenli so'rov)."""
-    models = await _live_vision_models(row) or []
+    models = [m.strip() for m in str(row.get("models") or "").split(",")
+              if m.strip()]
     if not models:
-        models = [m.strip() for m in str(row.get("models") or "").split(",")
-                  if m.strip()]
+        models = await _live_vision_models(row) or []
     model = _vision_candidates(models)[0] if models else VISION_MODELS[0]
     base = (GOOGLE_BASE_URL or str(row.get("base_url") or "")).rstrip("/")
     key = str(row.get("api_key") or "")
@@ -1615,9 +1631,30 @@ async def ensure_vision_probe(force=False):
         _VISION_PROBE["__time__"] = (time.time(), True)
 
 
+def start_vision_probe():
+    """Probe'ni FONDA boshlaydi — birinchi sahifa uni kutib qolmaydi.
+
+    Ilgari OCR `await ensure_vision_probe()` bilan boshlanardi: 3 kalit × 10s
+    so'rov birinchi sahifani o'qishdan OLDIN bajarilardi. Endi tartib oxirgi
+    ma'lum natijadan olinadi, yangi probe natijasi keyingi sahifalarga
+    qo'llanadi.
+    """
+    try:
+        task = asyncio.get_running_loop().create_task(ensure_vision_probe())
+    except Exception:
+        return
+    _PROBE_TASKS.add(task)
+    task.add_done_callback(_PROBE_TASKS.discard)
+
+
 async def _ocr_candidates(rows):
-    """Sinash tartibi: (kalit, model, tur) ro'yxati."""
-    pairs = []
+    """Sinash tartibi: (kalit, model, tur) ro'yxati.
+
+    Har kalitdan bitta model navbat bilan sinaladi: aks holda bitta
+    provayderning 3 ta modeli byudjetni (OCR_BUDGET) yeb qo'yib, qolgan
+    provayderlarga navbat yetmasdi.
+    """
+    groups = []
     for row in rows:
         if _vision_row_skipped(row):
             continue
@@ -1625,21 +1662,26 @@ async def _ocr_candidates(rows):
         configured = [m.strip() for m in str(row.get("models") or "").split(",")
                       if m.strip()]
         if provider == "google" or "generativelanguage" in str(row.get("base_url") or ""):
-            models = configured
-            live = await _live_vision_models(row)
-            if live:
-                models = live
-            for model in _order_models(row, models):
-                pairs.append((row, model, "google"))
-            continue
-        wanted = CHAT_VISION_MODELS.get(provider) or ()
-        if not wanted:
-            continue
-        # Kalitda ko'rsatilgan modellar ichidan faqat rasm ko'radiganlari;
-        # ko'rsatilmagan bo'lsa — provayderning ma'lum vision modellari.
-        models = [model for model in configured if model in wanted] or list(wanted)
-        for model in models:
-            pairs.append((row, model, "chat"))
+            # Kalitda model ro'yxati bor bo'lsa jonli katalog SO'RALMAYDI: bu
+            # har kalit uchun alohida HTTP so'rov edi va OCR boshlanishidan
+            # oldin ketma-ket kutilardi (birinchi sahifa sekinlashardi).
+            models = configured or await _live_vision_models(row)
+            group = [(row, model, "google") for model in _order_models(row, models)]
+        else:
+            # Kalitda ko'rsatilgan modellar ichidan faqat rasm ko'radiganlari;
+            # ko'rsatilmagan bo'lsa — provayderning ma'lum vision modellari.
+            wanted = CHAT_VISION_MODELS.get(provider) or ()
+            if not wanted:
+                continue
+            models = [model for model in configured if model in wanted] or list(wanted)
+            group = [(row, model, "chat") for model in models]
+        if group:
+            groups.append(group)
+    pairs = []
+    for index in range(max((len(group) for group in groups), default=0)):
+        for group in groups:
+            if index < len(group):
+                pairs.append(group[index])
     return pairs
 
 
@@ -1811,8 +1853,9 @@ async def ocr_image(image_data, lang="uz"):
     if cached:
         print(f"[check] OCR keshdan: {word_count(cached)} so'z", flush=True)
         return cached
-    # Ishlaydigan kalitlar oldindan aniqlanadi (10 daqiqada bir marta).
-    await ensure_vision_probe()
+    # Ishlaydigan kalitlar fonda aniqlanadi (10 daqiqada bir marta) —
+    # o'qishni kutdirmaydi, tartib oxirgi ma'lum natijadan olinadi.
+    start_vision_probe()
     rows = _vision_rows()
     if not rows:
         LAST_OCR_REASON = "unavailable"
