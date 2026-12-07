@@ -330,6 +330,16 @@ class EssayCheckerTest(unittest.TestCase):
         data = ec._parse_json_object(cut)
         self.assertIsNotNone(data)
         self.assertEqual(data["scores"]["uslub"], 2)
+
+    def test_template_json_in_reply_is_not_taken_as_report(self):
+        # Model topshiriqdagi namuna JSON'ni ham javobiga ko'chiradi: namuna
+        # (barcha bandlari 0) hisobot sifatida olinib, esse «baholanmadi»
+        # bo'lib qolmasligi kerak.
+        answer = ('Namuna: {"scores": {"uslub": 0, "qarashlar": 0}, "notes": {}}\n'
+                  'Natija: {"scores": {"uslub": 2, "qarashlar": 1.5}, "notes": {}}')
+        data = ec._parse_json_object(answer)
+        self.assertEqual(data["scores"]["uslub"], 2)
+        self.assertEqual(data["scores"]["qarashlar"], 1.5)
         report = ec.normalize_report(data, LONG_TEXT, "uz")
         self.assertGreater(report["total"], 0)
 
@@ -820,8 +830,12 @@ class EssayCheckerTest(unittest.TestCase):
             report = asyncio.run(ec.analyze_essay(LONG_TEXT, "uz", "Ta'lim"))
         finally:
             ai_api._chat_complete = original
-        self.assertEqual(len(calls), 2)
+        # 1 — to'liq hisobot, 2 — QAYTA BAHOLASH, 3 — qisqa (faqat ballar)
+        # so'rovi: uzun topshiriq daqiqalik token limitiga urilganda ham ball
+        # olish yo'li qolsin.
+        self.assertEqual(len(calls), 3)
         self.assertIn("QAYTA BAHOLASH", calls[1])
+        self.assertIn("Faqat JSON qaytaring", calls[2])
         self.assertTrue(report["not_graded"])
         self.assertEqual(report["reason"], "no_scores")
         # Yaroqli essega yolg'on ball qo'yilmaydi.

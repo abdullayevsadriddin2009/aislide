@@ -2063,21 +2063,59 @@ def _repair_json(text):
     return None
 
 
+def _json_objects(raw):
+    """Matndagi barcha to'liq JSON obyektlari (ichma-ichlari bilan)."""
+    found, depth, start, in_string, escaped = [], 0, -1, False, False
+    for index, char in enumerate(str(raw or "")):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                try:
+                    data = json.loads(raw[start:index + 1])
+                except Exception:
+                    data = None
+                if isinstance(data, dict):
+                    found.append(data)
+    return found
+
+
+def _scores_sum(data):
+    return sum(_map_scores((data or {}).get("scores")).values())
+
+
 def _parse_json_object(text):
+    """Javobdagi JSON hisobotni oladi.
+
+    Model topshiriq matnidagi NAMUNA JSON'ni ham javobiga ko'chirib yuboradi.
+    Ilgari birinchi `{` dan oxirgi `}` gacha olinardi va ba'zan aynan namuna
+    (barcha bandlari 0) tanlanib, hisobot «baholab bo'lmadi» bo'lib qolardi.
+    Endi barcha to'liq obyektlar yig'ilib, BALLI bo'lgani tanlanadi; balli
+    topilmasa — oxirgisi (javob odatda oxirida bo'ladi).
+    """
     raw = str(text or "").strip()
     if not raw:
         return None
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, flags=re.DOTALL)
-    if fenced:
-        raw = fenced.group(1)
-    start, end = raw.find("{"), raw.rfind("}")
-    if start != -1 and end > start:
-        try:
-            data = json.loads(raw[start:end + 1])
-            if isinstance(data, dict) and data:
-                return data
-        except Exception:
-            pass
+    objects = _json_objects(raw)
+    scored = [item for item in objects if isinstance(item.get("scores"), dict)]
+    if scored:
+        best = max(scored, key=_scores_sum)
+        return best if _scores_sum(best) > 0 else scored[-1]
+    if objects:
+        return objects[-1]
     return _repair_json(raw)
 
 
@@ -3131,6 +3169,15 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
     )
 
 
+ANALYSIS_SYSTEM = (
+    "Siz ona tili va adabiyot fanidan yozma ishni baholovchi ekspertsiz. "
+    "Faqat JSON obyekt qaytarasiz, ballarni 0, 0.5, 1, 1.5 yoki 2 dan boshqa "
+    "qiymatda bermaysiz. Izoh, kuchli tomon, maslahat va taqriz faqat esse "
+    "tilida yoziladi (o'zbekcha esse — o'zbekcha, ruscha esse — ruscha); "
+    "ingliz tilida yozmang."
+)
+
+
 async def _request_report(body, topic, lang, retry=False, from_image=False):
     """AI'dan JSON hisobot so'raydi; xato bo'lsa None.
 
@@ -3138,13 +3185,7 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     muvaffaqiyatsiz urinishdan keyin hisobot yana bir marta so'raladi.
     """
     import ai_api
-    system = (
-        "Siz ona tili va adabiyot fanidan yozma ishni baholovchi ekspertsiz. "
-        "Faqat JSON obyekt qaytarasiz, ballarni 0, 0.5, 1, 1.5 yoki 2 dan boshqa "
-        "qiymatda bermaysiz. Izoh, kuchli tomon, maslahat va taqriz faqat esse "
-        "tilida yoziladi (o'zbekcha esse — o'zbekcha, ruscha esse — ruscha); "
-        "ingliz tilida yozmang."
-    )
+    system = ANALYSIS_SYSTEM
     prompt = build_prompt(body, topic, lang, retry, from_image=from_image)
     raw = ""
     for attempt in range(2):
@@ -3162,6 +3203,11 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
             continue
         data = _parse_json_object(raw)
         if data:
+            if not _scores_sum(data):
+                # Sababni keyingi safar darhol ko'rish uchun: model nima
+                # qaytargan (namuna JSON, bo'sh ballar va h.k.).
+                print(f"[check] nol ball ({len(str(raw))} belgi): "
+                      f"{str(raw)[:180]}", flush=True)
             return data
         print(f"[check] JSON o'qilmadi (urinish {attempt + 1}, {len(str(raw))} belgi): "
               f"{str(raw)[:200]}", flush=True)
@@ -3180,6 +3226,18 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     # Zaif model to'liq hisobotni (izohlar, xatolar, taqriz) yozib tugata
     # olmaydi va javob yarmida uziladi. Ballar esa qisqa javobda ham yetib
     # keladi, shuning uchun faqat baholarni so'rab ko'ramiz.
+    return await _request_compact(body, topic, system)
+
+
+async def _request_compact(body, topic, system=None):
+    """Faqat 12 band ballini so'raydigan QISQA so'rov.
+
+    Uzun topshiriq (12 band izohi, xatolar, taqriz) bepul tarifdagi daqiqalik
+    token limitiga urilib 429 beradi. Qisqa so'rov esa o'tib, ballar qaytadi —
+    shuning uchun u «nol ball» va uzilgan javob holatida ham ishlatiladi.
+    """
+    import ai_api
+    system = system or ANALYSIS_SYSTEM
     compact = (
         "Faqat JSON qaytaring, izoh va boshqa matn yozmang."
         " Ballarni 0, 0.5, 1, 1.5 yoki 2 qilib bering; 12 ta bandning hammasini yozing.\n"
@@ -3415,7 +3473,9 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
                 report = merged
     if _unscored(report):
         # 100+ so'zli lotin matniga barcha bandlar 0 — model sxemadagi nollarni
-        # ko'chirgan bo'lishi mumkin. Bir marta qayta so'raymiz.
+        # ko'chirgan bo'lishi mumkin. Bir marta qayta so'raymiz, keyin qisqa
+        # (faqat ballar) so'rov bilan urinamiz: uzun topshiriq ko'pincha
+        # daqiqalik token limitiga urilib 429 bo'ladi.
         print("[check] barcha bandlar 0 — qayta baholash so'raladi", flush=True)
         retry_data = await _request_report(body, topic, lang, retry=True,
                                           from_image=from_image)
@@ -3424,6 +3484,13 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
                                             from_image=from_image)
             if retry_report["total"] > report["total"]:
                 report = retry_report
+        if _unscored(report):
+            compact = await _request_compact(body, topic)
+            if compact:
+                compact_report = normalize_report(compact, body, lang, topic,
+                                                 from_image=from_image)
+                if compact_report["total"] > report["total"]:
+                    report = compact_report
         if _unscored(report):
             print("[check] AI baholay olmadi — ball qo'yilmaydi", flush=True)
             return not_graded(body, lang, topic, "no_scores")
