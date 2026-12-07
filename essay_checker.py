@@ -1420,10 +1420,10 @@ def has_live_readers():
 
 
 def _vision_candidates(models):
-    """Sinash tartibi: sinalgan tez modellar birinchi, keyin kalitdagi qolganlar."""
+    """Sinash tartibi: eng yaxshi model birinchi, keyin kalitdagi qolganlar."""
     ordered = [model for model in VISION_MODELS if not models or model in models]
     ordered += [model for model in models if model not in ordered]
-    return ordered
+    return sorted(ordered, key=_model_rank, reverse=True)
 
 
 # Oxirgi marta ishlagan model eslab qolinadi: keyingi sahifalarda birinchi
@@ -1482,6 +1482,50 @@ def _order_models(row, models):
 LAST_OCR_REASON = ""
 
 
+def _is_google_row(row):
+    return (str(row.get("provider") or "") == "google"
+            or "generativelanguage" in str(row.get("base_url") or ""))
+
+
+# Eng yaxshi modellar birinchi: yangiroq Gemini avlodi va «lite» bo'lmagan
+# variant qo'lyozmani aniqroq o'qiydi. Tartib qo'lda yozilgan ro'yxatga emas,
+# model nomiga qarab hisoblanadi — katalog yangilansa ham to'g'ri qoladi.
+def _model_rank(model):
+    name = str(model or "").lower()
+    score = 0.0
+    for version, weight in (("3.7", 7.0), ("3.6", 6.5), ("3.5", 6.0),
+                            ("3.", 5.0), ("2.5", 4.0), ("2.0", 1.0)):
+        if version in name:
+            score = weight
+            break
+    if "lite" in name:
+        score -= 2.0
+    if "pro" in name:
+        score += 0.5
+    return score
+
+
+# Kalitlarning tirikligi oldindan tekshiriladi (kichik 1 tokenli so'rov):
+# ishlaydiganlar birinchi sinaladi, kunlik limitdagilar oxirida qoladi.
+_VISION_PROBE = {}
+_VISION_PROBE_TTL = 600
+_PROBE_LOCK = None
+
+
+def _probe_ordered(rows):
+    stamp = _VISION_PROBE.get("__time__")
+    if not stamp or time.time() - float(stamp[0]) > _VISION_PROBE_TTL:
+        return rows
+
+    def order(row):
+        entry = _VISION_PROBE.get(str(row.get("name") or ""))
+        if not entry or time.time() - float(entry[0]) > _VISION_PROBE_TTL:
+            return 1
+        return 0 if entry[1] else 2
+
+    return sorted(rows, key=order)
+
+
 def _vision_rows():
     """Rasm o'qiy oladigan faol kalitlar: Google birinchi, keyin boshqalar.
 
@@ -1511,7 +1555,64 @@ def _vision_rows():
                 other.append(row)
     except Exception as exc:
         print(f"[check] AI kalitlari olinmadi: {exc}", flush=True)
-    return _prefer_last_model(google) + other
+    return _probe_ordered(_prefer_last_model(google)) + other
+
+
+async def _probe_one(row):
+    """Bitta Google kaliti hozir javob beradimi (1 tokenli so'rov)."""
+    models = await _live_vision_models(row) or []
+    if not models:
+        models = [m.strip() for m in str(row.get("models") or "").split(",")
+                  if m.strip()]
+    model = _vision_candidates(models)[0] if models else VISION_MODELS[0]
+    base = (GOOGLE_BASE_URL or str(row.get("base_url") or "")).rstrip("/")
+    key = str(row.get("api_key") or "")
+    if not base or not key:
+        return False
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": "Salom"}]}],
+        "generationConfig": {"maxOutputTokens": 1, "temperature": 0},
+    }
+    try:
+        status, _body = await _vision_post(
+            f"{base}/models/{model}:generateContent?key={key}", payload, total=10)
+    except Exception:
+        return False
+    return status == 200
+
+
+async def ensure_vision_probe(force=False):
+    """Ishlaydigan Google kalitlarini oldindan aniqlaydi (10 daqiqada bir).
+
+    Kalitlarni tartib bilan sinash o'lik kalitga har sahifada urilib, bepul
+    kvotani va vaqtni yo'qotardi: logda uch kalit ham 429 bo'lib, tekshiruv
+    bir necha daqiqaga cho'zilardi. Endi kichik so'rov bilan holat aniqlanadi.
+    """
+    global _PROBE_LOCK
+    now = time.time()
+    stamp = _VISION_PROBE.get("__time__")
+    if not force and stamp and now - float(stamp[0]) < _VISION_PROBE_TTL:
+        return
+    if _PROBE_LOCK is None:
+        _PROBE_LOCK = asyncio.Lock()
+    async with _PROBE_LOCK:
+        stamp = _VISION_PROBE.get("__time__")
+        if not force and stamp and time.time() - float(stamp[0]) < _VISION_PROBE_TTL:
+            return
+        rows = [row for row in _vision_rows()
+                if _is_google_row(row) and not _vision_row_skipped(row)]
+        if not rows:
+            _VISION_PROBE["__time__"] = (time.time(), True)
+            return
+        results = await asyncio.gather(*(_probe_one(row) for row in rows),
+                                       return_exceptions=True)
+        for row, ok in zip(rows, results):
+            _VISION_PROBE[str(row.get("name") or "")] = (time.time(),
+                                                          ok is True)
+        alive = [str(row.get("name") or "") for row, ok in zip(rows, results)
+                 if ok is True]
+        print(f"[check] OCR kalitlari: ishlaydi {alive or '—'}", flush=True)
+        _VISION_PROBE["__time__"] = (time.time(), True)
 
 
 async def _ocr_candidates(rows):
@@ -1710,6 +1811,8 @@ async def ocr_image(image_data, lang="uz"):
     if cached:
         print(f"[check] OCR keshdan: {word_count(cached)} so'z", flush=True)
         return cached
+    # Ishlaydigan kalitlar oldindan aniqlanadi (10 daqiqada bir marta).
+    await ensure_vision_probe()
     rows = _vision_rows()
     if not rows:
         LAST_OCR_REASON = "unavailable"

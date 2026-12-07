@@ -154,5 +154,108 @@ class TopicFromImageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(checker._unreadable_key(), "check_image_unreadable")
 
 
+class AlbumConfirmTest(unittest.IsolatedAsyncioTestCase):
+    """Varaqlar tasdiqlashdan OLDIN o'qilmaydi: token bekorga ketmasin."""
+
+    def setUp(self):
+        checker._PENDING.clear()
+        self.calls = []
+        self._orig = (checker.db.daily_status, checker.db.get_price,
+                      checker.db.reserve_service, essay_checker.analyze_essay,
+                      checker._read_album)
+
+        async def daily_status(uid, service):
+            return {"limit": 3, "used": 1, "remaining": 2, "reset_in": 0}
+
+        async def get_price(service):
+            return 0
+
+        async def reserve_service(uid, service):
+            self.calls.append((uid, service))
+            return {"ok": True, "free": True, "price": 0, "reason": "",
+                    "used": 0, "limit": 10, "remaining": 10,
+                    "daily_used": 2, "daily_limit": 3, "daily_remaining": 1,
+                    "balance": 0}
+
+        async def analyze_essay(text, lang="uz", topic="", from_image=False,
+                                cache_key=None):
+            return essay_checker.normalize_report(
+                {"scores": {key: 2 for key in essay_checker.CRITERIA_KEYS},
+                 "errors": [],
+                 "sections": {"kirish": True, "asosiy": True, "xulosa": True}},
+                text, lang, topic)
+
+        checker.db.daily_status = daily_status
+        checker.db.get_price = get_price
+        checker.db.reserve_service = reserve_service
+        essay_checker.analyze_essay = analyze_essay
+
+    def tearDown(self):
+        checker._PENDING.clear()
+        (checker.db.daily_status, checker.db.get_price,
+         checker.db.reserve_service, essay_checker.analyze_essay,
+         checker._read_album) = self._orig
+
+    async def test_album_confirm_card_does_not_read_pages(self):
+        read = mock.AsyncMock(return_value=("", "check_ocr_busy", {}))
+        checker._read_album = read
+        message = FakeMessage()
+        images = [b"page-1", b"page-2"]
+        await checker._analyze_and_send(message, FakeState({"check_topic": ""}),
+                                        "uz", "", from_image=True, keep_state=True,
+                                        pages=images, cache_key="album:k",
+                                        images=images)
+
+        self.assertEqual(read.call_count, 0)   # OCR hali chaqirilmagan
+        self.assertEqual(self.calls, [])       # limit ham olinmagan
+        self.assertIn(message.chat.id, checker._PENDING)
+        body = message.sent[0][0]
+        self.assertIn("Varaqlar: 2", body)
+        self.assertIn("Tekshirishni tasdiqlaysizmi", body)
+
+    async def test_confirmed_album_reads_pages_after_confirm(self):
+        read = mock.AsyncMock(return_value=(TEXT * 4, "", {}))
+        checker._read_album = read
+        message = FakeMessage()
+        state = FakeState({"check_topic": ""})
+        images = [b"page-1"]
+        await checker._analyze_and_send(message, state, "uz", "", from_image=True,
+                                        keep_state=True, pages=images,
+                                        cache_key="album:k", images=images)
+        self.assertEqual(read.call_count, 0)
+
+        waiting = FakeMessage()
+        await checker._analyze_and_send(message, state, "uz", "", from_image=True,
+                                        waiting=waiting, keep_state=True,
+                                        pages=images, cache_key="album:k",
+                                        confirmed=True,
+                                        user_id=message.from_user.id,
+                                        images=images)
+        self.assertEqual(read.call_count, 1)   # endi o'qildi
+        self.assertEqual(self.calls, [(message.from_user.id, "check")])
+
+
+class VisionOrderTest(unittest.TestCase):
+    """Eng yaxshi model birinchi, o'lik kalit oxirida sinaladi."""
+
+    def test_best_model_comes_first(self):
+        models = ["gemini-2.5-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite",
+                  "gemini-flash-lite-latest"]
+        ordered = essay_checker._vision_candidates(models)
+        self.assertEqual(ordered[0], "gemini-3.7-flash")
+        self.assertLess(ordered.index("gemini-3.5-flash-lite"),
+                        ordered.index("gemini-flash-lite-latest"))
+
+    def test_failed_probe_key_goes_last(self):
+        essay_checker._VISION_PROBE.clear()
+        essay_checker._VISION_PROBE["A"] = (99e9, True)
+        essay_checker._VISION_PROBE["B"] = (99e9, False)
+        essay_checker._VISION_PROBE["__time__"] = (99e9, True)
+        rows = [{"name": "B"}, {"name": "A"}, {"name": "C"}]
+        ordered = essay_checker._probe_ordered(rows)
+        essay_checker._VISION_PROBE.clear()
+        self.assertEqual([row["name"] for row in ordered], ["A", "C", "B"])
+
+
 if __name__ == "__main__":
     unittest.main()
