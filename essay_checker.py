@@ -6,8 +6,10 @@ mezon (uzbmb.uz). Esseda 12 ta band bor, har biri 0 / 0,5 / 1 / 1,5 / 2 ball —
 jami 24 ball. Rasmiy qoidalar:
 
 * mavzuga mos bo'lmagan ish — 2 ball;
-* 100 so'zdan kam ish — 2 ball;
 * boshqa manbadan ko'chirilgan ish — 2 ball;
+
+ So'zlar soni baholanmaydi va hisobotda ko'rsatilmaydi: ball faqat 12 mezon
+ bo'yicha qo'yiladi (qo'lyozmada so'z sanash ishonchsiz o'lchov).
 * faqat kirish qismi yozilgani — 0 ball;
 * to'liq kirill alifbosida yozilgan ish tekshirilmaydi — 0 ball;
 * lotin matni ichidagi kirill so'z/harflar — imloviy xato.
@@ -62,6 +64,8 @@ SCALE_MAX = 75             # rasmiy: 24 ballik natija 75 ballik shkalaga o'tkazi
 # Bir xil ish qayta yuborilganda ball 6-7 punktga o'zgarib ketmasligi uchun
 # natija manba (fayl/rasm) bo'yicha eslab qolinadi. Kalit faqat chaqiruvchi
 # tomondan beriladi — matnli so'rovlarda kesh ishlatilmaydi.
+# Baholash mantiqi o'zgarganda eski kesh qaytmasligi uchun versiya kalitga qo'shiladi.
+REPORT_CACHE_VERSION = 2
 REPORT_CACHE_TTL = 12 * 3600
 REPORT_CACHE_MAX = 500
 _REPORT_CACHE = {}
@@ -1833,6 +1837,21 @@ async def vision_self_test():
 _PAGE_END = (".", "!", "?", "…", "»", '"', ")")
 
 
+# Teskari (180°) yoki yon yotgan varaqda OCR harflar o'rniga ma'nosiz belgilar
+# yig'indisini qaytaradi. So'z soni ko'p bo'lgani uchun bunday matn «yaxshi
+# o'qildi» deb hisoblanib, burib ko'rish (rotate) umuman sinalmasdi.
+_VOWEL_RE = re.compile(r"[aeiouаеёиоуыэюяөўүAEIOUАЕЁИОУЫЭЮЯӨЎҮ]")
+
+
+def _looks_garbled(text):
+    """Matn o'qilmaydigan belgilar to'plamimi (unlisi yo'q so'zlar ko'p)."""
+    tokens = re.findall(r"[^\W\d_]{2,}", str(text or ""), flags=re.UNICODE)
+    if len(tokens) < 8:
+        return False
+    odd = sum(1 for token in tokens if not _VOWEL_RE.search(token))
+    return odd / float(len(tokens)) >= 0.35
+
+
 def _good_enough(text):
     """Sahifa to'liq o'qildi deb hisoblash mumkinmi.
 
@@ -1947,7 +1966,7 @@ async def ocr_image(image_data, lang="uz"):
                 # Daftar ikki sahifada tartib bilan o'qildi: boshqa modelda
                 # butun rasm qayta o'qilsa, qatorlar yana aralashadi.
                 break
-    if _good_enough(best):
+    if _good_enough(best) and not _looks_garbled(best):
         if _looks_reversed(best):
             best = _unreverse(best)
             print("[check] OCR matni teskari tartibda edi — to'g'rilandi",
@@ -1962,7 +1981,8 @@ async def ocr_image(image_data, lang="uz"):
     rotate_row = best_row or last_row
     rotate_model = best_model or last_model
     rotate_kind = best_kind if best_row else last_kind
-    if rotate_row and served_any and word_count(best) < MIN_OCR_WORDS:
+    if rotate_row and served_any and (word_count(best) < MIN_OCR_WORDS
+                                      or _looks_garbled(best)):
         for angle in (90, 270, 180):
             if _vision_skipped(rotate_row, rotate_model):
                 break
@@ -2340,6 +2360,43 @@ def _suffix_only_change(quote, fix):
     return False
 
 
+def _style_only_change(quote, fix):
+    """Tuzatish faqat takror so'z/takroriy qo'shimchani olib tashlasa — imlo xatosi emas.
+
+    «men o'z hayotimni» → «o'z hayotimni», «fuqarolarining hayot darajasi» →
+    «fuqarolar hayot darajasi» kabi takliflar so'zning noto'g'ri yozilishi emas,
+    uslubiy tahrir. Model ularni «imlo xatosi» deb sanaganda band asossiz
+    pasayardi (foydalanuvchi hisobotida 4 ta «imlo» xatosining hammasi shunday).
+    """
+    def tokens(value):
+        flat = str(value or "").translate(_APOSTROPHE_MAP).casefold()
+        return re.findall(r"[\w'ʻ]+", flat)
+
+    def same_word(left, right):
+        if left == right:
+            return True
+        # Faqat qo'shimchasi boshqacha bo'lgan shakl (fuqarolarining → fuqarolar).
+        return bool({stem for stem in _word_stems(left) & _word_stems(right)
+                     if len(stem) >= 4})
+
+    left, right = tokens(quote), tokens(fix)
+    if not left or not right or left == right or len(right) > len(left):
+        return False
+    pos = 0
+    dropped = 0
+    reshaped = 0
+    for word in left:
+        if pos < len(right) and same_word(word, right[pos]):
+            if word != right[pos]:
+                reshaped += 1
+            pos += 1
+        else:
+            dropped += 1
+    # Tuzatishda yangi so'z paydo bo'lsa yoki 3 so'zdan ko'p olib tashlansa,
+    # bu endi uslubiy tahrir emas.
+    return pos == len(right) and (1 <= dropped <= 3 or reshaped > 0)
+
+
 def _bad_correction(quote, fix, latin_text=False):
     """Tuzatish so'zni o'zgartirmasa, alifboni almashtirsa yoki begona harf qo'shsa."""
     fix_text = str(fix or "")
@@ -2445,6 +2502,42 @@ def _has_personal_view(text):
     """Matnda «menimcha/mening fikrimcha» kabi shaxsiy munosabat bormi."""
     value = str(text or "").translate(_APOSTROPHE_MAP).casefold()
     return bool(_PERSONAL_VIEW_RE.search(value))
+
+
+_SECTION_WORDS = {
+    "kirish": ("kirish", "введение", "introduction"),
+    "asosiy": ("asosiy qism", "основн", "main part"),
+    "xulosa": ("xulosa", "заключен", "conclusion"),
+}
+_MISSING_CLAIM_RE = re.compile(
+    r"(qo['’ʻ]sh|yozing|kirit|kerak|zarur|yetishmaydi|kerakli|kerakli|"
+    r"yo['’ʻ]q|emas|add |missing|добав|нет )", re.IGNORECASE)
+
+
+def _drop_missing_section_advice(advice, sections):
+    """Tuzilma aniqlangan bo'lsa, «xulosa qo'shing» degan maslahat olib tashlanadi.
+
+    Hisobotda «🧱 Kirish ✅ · Asosiy ✅ · Xulosa ✅» turib, maslahatda «xulosa
+    bo'limini qo'shing» deyilishi o'z-o'ziga zid edi (foydalanuvchi shunday
+    hisobot olgan).
+    """
+    sections = sections or {}
+    kept = []
+    for item in advice or []:
+        text = str(item or "")
+        low = text.casefold()
+        contradictory = False
+        for key, names in _SECTION_WORDS.items():
+            if not sections.get(key):
+                continue
+            if not any(name in low for name in names):
+                continue
+            if _MISSING_CLAIM_RE.search(low):
+                contradictory = True
+                break
+        if not contradictory:
+            kept.append(item)
+    return kept
 
 
 def _invalid_lowering(key, note):
@@ -2819,6 +2912,7 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
             continue
         if (_is_fake_error(quote, fix)
                 or _apostrophe_only_change(quote, fix)
+                or _style_only_change(quote, fix)
                 or _bad_correction(quote, fix, latin_text=latin_text)
                 or _broken_word_break(quote, fix)):
             dropped.add(_flat_text(quote))
@@ -2901,13 +2995,8 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
     elif raw_sections.get("kirish") is True and not (
             raw_sections.get("asosiy") is True or raw_sections.get("xulosa") is True):
         flags.append("notask")
-    # 2 ball: hajm, mavzu, ko'chirma.
-    elif words < MIN_WORDS:
-        # Rasm to'liq o'qilmagan bo'lsa, «2 ball» o'rniga qayta yuborish so'raladi.
-        if from_image and words >= MIN_OCR_WORDS:
-            flags.append("ocr_short")
-        else:
-            flags.append("short")
+    # 2 ball: mavzu va ko'chirma. So'zlar soni baholanmaydi — ball faqat
+    # 12 mezon bo'yicha qo'yiladi (qo'lyozmada so'z sanash ishonchsiz o'lchov).
     elif topic and data.get("topic_match") is False:
         flags.append("offtopic")
     elif data.get("plagiarism_suspected") is True:
@@ -2923,12 +3012,8 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
 
     if flags and flags[0] in ("blank", "notask", "cyrillic"):
         total = 0
-    elif flags and flags[0] != "ocr_short":
+    elif flags:
         total = 2
-    # «Rasmdan to'liq o'qilmadi» (ocr_short) — jazo qoidasi emas, ogohlantirish:
-    # u 1–4 bandlardagi izohsiz 0 larni to'g'rilashga to'sqinlik qilmasligi kerak.
-    # Aks holda yaxshi esse qo'lyozma bo'lib kelganda izohsiz 0 lar bilan
-    # 9,5/24 ko'rinishida chiqib qolardi.
     blocking = [flag for flag in flags if flag in RULE_FLAGS]
     # «Qismlar» matnda uch qism haqiqatan bo'lsa 2 oladi — buning uchun
     # AI'ning «bo'limlar yo'q» degan xulosasi asos bo'lmaydi. So'zlar soni
@@ -3019,6 +3104,10 @@ def normalize_report(data, text, lang="uz", topic="", from_image=False):
         unique_advice = [item for item in advice
                          if _flat_text(item) not in seen_strengths]
         advice = unique_advice or _derived_advice(scores, lang) or advice
+    # Tuzilma matnda bor bo'lsa, «bo'lim qo'shing» degan zid maslahat qolmasin.
+    if advice:
+        trimmed = _drop_missing_section_advice(advice, sections)
+        advice = trimmed if trimmed else (_derived_advice(scores, lang) or [])
     # Taqriz modeldan keladi va bandlar jadvaliga zid bo'lishi mumkin
     # («tuzilma 2/2», lekin «tuzilishi buzilgan»). Hisobot o'z-o'ziga zid
     # ko'rinmasligi uchun taqriz jadval bilan moslashtiriladi.
@@ -3100,8 +3189,7 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         f"- xatboshilar soni: {para_count}\n"
         f"- kirish: {'bor' if detected['kirish'] else 'yoq'}\n"
         f"- asosiy qism: {'bor' if detected['asosiy'] else 'yoq'}\n"
-        f"- xulosa: {'bor' if detected['xulosa'] else 'yoq'}\n"
-        f"- so'zlar soni: {word_count(text)}\n\n"
+        f"- xulosa: {'bor' if detected['xulosa'] else 'yoq'}\n\n"
     )
     return (
         "Siz O'zbekiston Bilim va malakalarni baholash agentligining ona tili va "
@@ -3135,7 +3223,7 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "ro'yxatdagi xatolar soni ham shu songa mos bo'lsin.\n\n"
         "BALLARNI OSHIRIB YUBORMANG: 2 faqat rasmiy ta'rifga to'liq mos bo'lsa "
         "qo'yiladi. 1,5 yoki 1 qo'ysangiz, izohda matndan aniq parcha yoki xato "
-        "sonini ko'rsating. Tuzilma va so'zlar soni yuqorida berilgan; ularga zid "
+        "sonini ko'rsating. Tuzilma yuqorida berilgan; unga zid "
         "xulosa yozmang (masalan «kirish yo'q», «reja yo'q»).\n\n"
         f"{retry_block}"
         f"{ocr_block}"
@@ -3175,8 +3263,8 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "ilmiy maqola darajasidagi isbot talab qilinmaydi.\n"
         "- qarashlar: muqobil fikr va o'z munosabati (masalan «mening fikrimcha») "
         "bo'lsa — 2.\n\n"
-        "Istisno qoidalar (o'zingiz qo'llamang, faqat hisobga oling): 100 so'zdan kam — "
-        "2 ball, mavzuga mos emas — 2 ball, ko'chirilgan — 2 ball; faqat kirish "
+        "Istisno qoidalar (o'zingiz qo'llamang, faqat hisobga oling): mavzuga mos "
+        "emas — 2 ball, ko'chirilgan — 2 ball; faqat kirish "
         "yozilgan — 0 ball; to'liq kirill alifbosida — 0 ball.\n\n"
         f"{topic_block}"
         "Javob faqat shu JSON sxemasida bo'lsin (boshqa matn yozmang):\n"
@@ -3274,6 +3362,9 @@ async def _request_compact(body, topic, system=None):
     compact = (
         "Faqat JSON qaytaring, izoh va boshqa matn yozmang."
         " Ballarni 0, 0.5, 1, 1.5 yoki 2 qilib bering; 12 ta bandning hammasini yozing.\n"
+        "Sxemadagi 0 lar — faqat namuna, ularni nusxa ko'chirmang. Matn mavjud "
+        "bo'lsa barcha bandlarga birdan 0 qo'yish mumkin emas: har bir bandni "
+        "matnga qarab baholang.\n"
         '{"scores": {"uslub": 0, "qarashlar": 0, "dalillar": 0, "qismlar": 0, '
         '"mantiq": 0, "izchillik": 0, "imlo": 0, "tinish": 0, "qoshimchalar": 0, '
         '"soz": 0, "paremiya": 0, "adabiy": 0}, '
@@ -3282,16 +3373,32 @@ async def _request_compact(body, topic, system=None):
         '"has_plan": false, "has_epigraph": false}\n\n'
         f"Mavzu: {topic or 'ko\'rsatilmagan'}\nESSE MATNI:\n" + body[:8000]
     )
-    try:
-        async with _gate("analyze", ANALYZE_CONCURRENCY):
-            raw = await ai_api._chat_complete(compact, system=system, max_tokens=700,
-                                              temperature=0.1)
-        data = _parse_json_object(raw)
-        if data:
-            print("[check] qisqa (faqat ballar) javob ishlatildi", flush=True)
-            return data
-    except Exception as exc:
-        print(f"[check] qisqa baholash xatosi: {type(exc).__name__}: {exc}", flush=True)
+    # Model sxemadagi nollarni nusxa ko'chirib, yaroqli essega «hammasi 0»
+    # javobini bergan holatlar bo'ldi: bunday javob hisobotga o'tmaydi (ball
+    # 0/24 bo'lib ko'rinardi), shuning uchun bir marta aniqroq ko'rsatma bilan
+    # qayta so'raladi. Ikkinchi urinish ham 0 bo'lsa — halol «baholab bo'lmadi».
+    for attempt in range(2):
+        prompt = compact
+        if attempt:
+            prompt += ("\n\nEslatma: avvalgi javobda barcha bandlar 0 bo'ldi — bu "
+                       "noto'g'ri. Matn mavjud va o'qilgan: har bir bandga haqiqiy "
+                       "ball qo'ying (imlo/tinish/qo'shimcha/so'z bandlarida xato "
+                       "bo'lmasa — 2).")
+        try:
+            async with _gate("analyze", ANALYZE_CONCURRENCY):
+                raw = await ai_api._chat_complete(prompt, system=system,
+                                                  max_tokens=700,
+                                                  temperature=0.1 + 0.1 * attempt)
+            data = _parse_json_object(raw)
+            if data and _scores_sum(data):
+                print("[check] qisqa (faqat ballar) javob ishlatildi", flush=True)
+                return data
+            if data:
+                print("[check] qisqa javobda hamma band 0 — qayta so'raladi",
+                      flush=True)
+        except Exception as exc:
+            print(f"[check] qisqa baholash xatosi: {type(exc).__name__}: {exc}",
+                  flush=True)
     return None
 
 
@@ -3478,9 +3585,11 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
     # o'zidan olinadi. Shu tufayli bir xil esse qayta yuborilganda (matn
     # ko'rinishida ham) aynan o'sha hisobot qaytadi va ball o'zgarmaydi.
     if cache_key:
-        source = f"{cache_key}|{lang}|{topic}|{int(bool(from_image))}"
+        source = (f"v{REPORT_CACHE_VERSION}|{cache_key}|{lang}|{topic}|"
+                  f"{int(bool(from_image))}")
     else:
-        source = f"text:{_flat_text(body)}|{lang}|{topic}|{int(bool(from_image))}"
+        source = (f"v{REPORT_CACHE_VERSION}|text:{_flat_text(body)}|{lang}|{topic}|"
+                  f"{int(bool(from_image))}")
     cache_id = hashlib.sha1(source.encode("utf-8", "ignore")).hexdigest()
     cached = _cache_get(cache_id)
     if cached:
@@ -3570,12 +3679,10 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
 def not_graded_text(report, lang="uz"):
     """AI baholay olmagan holat uchun halol xabar (ball ko'rsatilmaydi)."""
     info = labels(lang)
-    words = int(report.get("word_count") or 0)
     lines = [
         info["title"], "",
         f"⚠️ {info['not_graded_title']}",
         info["flags"]["not_graded"], "",
-        f"📄 {info['words']}: {words} ({info['required']})",
     ]
     if report.get("topic"):
         lines.append(f"🎯 Mavzu: {report['topic']}")
@@ -3591,7 +3698,6 @@ def format_report(report, lang="uz"):
     lines = [info["title"], ""]
     lines.append(f"📊 {info['total']}: {_fmt(report['total'])}/{MAX_TOTAL} ball ({percent}%)")
     lines.append(f"📐 {info['scale']}: {report.get('scale_75', to_scale_75(report['total']))}/{SCALE_MAX} ball")
-    lines.append(f"📄 {info['words']}: {report['word_count']} ({info['required']})")
     if report.get("topic"):
         lines.append(f"🎯 Mavzu: {report['topic']}")
     sections = report.get("sections") or {}

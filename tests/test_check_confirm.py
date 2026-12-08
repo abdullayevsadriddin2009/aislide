@@ -275,5 +275,21 @@ class VisionOrderTest(unittest.TestCase):
         self.assertEqual(names[-1], "Google AI 1")
 
 
+class PageDedupeTest(unittest.TestCase):
+    """Bir varaq ikki marta kelganda matn ikki barobar yig'ilmasin."""
+
+    def test_repeated_page_is_dropped(self):
+        page = ("Bugungi kunda pensiyaga chiqish yoshini belgilash dolzarb "
+                "masalalardan biridir. Bu borada fikrlar turlicha.")
+        pages = checker._dedupe_pages([(page, ""), (page, ""), ("Boshqa sahifa matni.", "")])
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(pages[1][0], "Boshqa sahifa matni.")
+
+    def test_different_pages_are_kept(self):
+        pages = checker._dedupe_pages([("Birinchi varaq matni.", ""),
+                                       ("Ikkinchi varaq matni.", "")])
+        self.assertEqual(len(pages), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1020,7 +1020,6 @@ function renderCheckReport(report){
     </div>
     <div class="card">
       ${report.topic ? `<div class="kv"><span>${esc(t("checkTopicLabel"))}</span><b>${esc(report.topic)}</b></div>` : ""}
-      <div class="kv"><span>${esc(L.words || "")}</span><b>${report.word_count} (${esc(L.required || "")})</b></div>
       <div class="kv"><span>${esc(L.structure || "")}</span><b>${marks}</b></div>
       ${report.plan_written ? `<div class="field-note" style="color:var(--warn)">⚠️ ${esc(L.plan_written || "")}</div>` : ""}
       ${report.epigraph_written ? `<div class="field-note" style="color:var(--warn)">⚠️ ${esc(L.epigraph_written || "")}</div>` : ""}

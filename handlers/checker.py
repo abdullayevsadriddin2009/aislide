@@ -153,6 +153,29 @@ def _order_pages(pages):
     return items
 
 
+def _dedupe_pages(pages):
+    """Bir xil varaq ikki marta kelgan bo'lsa, takrori tashlanadi.
+
+    Foydalanuvchi bir varaqni qayta suratga olib yuborsa yoki albom ikki marta
+    kelsa, o'sha sahifa matni hisobotga ikki marta tushib, hajm sun'iy oshardi
+    va model «bir xil gaplar 5-6 marta takrorlangan» deb bandni asossiz
+    pasaytirardi.
+    """
+    kept, seen = [], []
+    for page, reason in pages or []:
+        flat = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ",
+                                            str(page or "").casefold())).strip()
+        if flat and any(flat == other or
+                        (len(flat) >= 200 and (flat in other or other in flat))
+                        for other in seen):
+            print("[check] takrorlangan varaq olib tashlandi", flush=True)
+            continue
+        if flat:
+            seen.append(flat)
+        kept.append((page, reason))
+    return kept
+
+
 def _remember_pages(chat_id, images, message):
     if not images or message is None:
         _PAGES.pop(chat_id, None)
@@ -389,7 +412,7 @@ async def _read_album(message, lang, images):
         return await _ocr_retry(data, lang, semaphore)
 
     pages = await asyncio.gather(*(read_page(data) for data in images))
-    pages = _order_pages(pages)
+    pages = _dedupe_pages(_order_pages(pages))
     text = "\n\n".join(page.strip() for page, _reason in pages
                         if page and page.strip())
     print(f"[check] albom: {len(images)} sahifa, "
@@ -544,8 +567,7 @@ async def _ask_confirm(message, state, lang, uid, text, topic, from_image,
         body = t("check_confirm_photos", lang, pages=len(images),
                  topic=topic_line, note=note)
     else:
-        body = t("check_confirm", lang, words=essay_checker.word_count(text),
-                 topic=topic_line, note=note)
+        body = t("check_confirm", lang, topic=topic_line, note=note)
     _PENDING[message.chat.id] = {
         "text": text, "images": list(images) if images else None,
         "from_image": from_image, "keep_state": keep_state,

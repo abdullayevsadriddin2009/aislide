@@ -137,28 +137,72 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertEqual(report["scores"]["imlo"], 2)
         self.assertEqual(report["scores"]["tinish"], 0)
 
-    def test_short_essay_gets_two_points(self):
-        report = self._report(text="Qisqa matn.")
-        self.assertIn("short", report["flags"])
-        self.assertEqual(report["total"], 2)
+    def test_word_count_does_not_change_the_score(self):
+        # So'zlar soni baholanmaydi: ball faqat 12 mezon yig'indisidan olinadi.
+        for text in ("Qisqa matn.", LONG_TEXT):
+            report = self._report(text=text)
+            self.assertNotIn("short", report["flags"])
+            self.assertNotIn("ocr_short", report["flags"])
+            self.assertEqual(report["total"], 24)
 
-    def test_partial_ocr_does_not_force_two_points(self):
-        # Qo'lyozma rasm to'liq o'qilmagan bo'lsa, rasmiy «100 so'z» qoidasi
-        # qo'llanmaydi: foydalanuvchidan aniqroq rasm so'raladi.
+    def test_partial_ocr_text_is_graded_by_criteria_only(self):
+        # Qo'lyozmadan kam matn chiqsa ham qisqa hajm uchun jazo qo'llanmaydi.
         text = " ".join(["Bugungi kunda ta'lim tizimi jamiyat taraqqiyotining omili"] * 6)
-        self.assertLess(ec.word_count(text), ec.MIN_WORDS)
         report = ec.normalize_report({"scores": {key: 2 for key in ec.CRITERIA_KEYS}},
                                      text, "uz", "", from_image=True)
-        self.assertIn("ocr_short", report["flags"])
+        self.assertNotIn("ocr_short", report["flags"])
         self.assertNotIn("short", report["flags"])
         self.assertEqual(report["total"], 24)
-        self.assertIn("to'liq o'qilmadi", ec.format_report(report, "uz"))
 
-    def test_image_with_a_few_words_still_gets_two_points(self):
-        report = ec.normalize_report({"scores": {key: 2 for key in ec.CRITERIA_KEYS}},
-                                     "Ikki so'z", "uz", "", from_image=True)
-        self.assertIn("short", report["flags"])
-        self.assertEqual(report["total"], 2)
+    def test_report_does_not_show_word_count(self):
+        body = ec.format_report(self._report(), "uz")
+        self.assertNotIn("So'zlar", body)
+        self.assertNotIn("100 so'z", body)
+
+    def test_style_only_corrections_are_not_counted_as_imlo(self):
+        """«men» takrori va «lar» qo'shimchasi imlo xatosi emas.
+
+        Foydalanuvchi hisobotida shu to'rt «imlo xatosi» bandni 1/2 ga
+        tushirgan, holbuki matnda imlo xatosi yo'q edi.
+        """
+        text = ("Bu islohotlar mamlakatimizning iqtisodiy rivojlanishiga, "
+                "fuqarolarining hayot darajasini oshirishga yordam berdi. "
+                "Men o'z-o'zimni bilishim bilan men o'z hayotimni yaxshilashim "
+                "mumkin edi.")
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [
+                    {"quote": "Men o'z-o'zimni bilishim bilan men o'z hayotimni",
+                     "fix": "Men o'z-o'zini bilishim bilan hayotimni",
+                     "type": "imlo", "rule": "ortiqcha «men» olib tashlandi"},
+                    {"quote": "fuqarolarining hayot darajasini oshirishga",
+                     "fix": "fuqarolar hayot darajasini oshirishga",
+                     "type": "imlo", "rule": "ortiqcha «lar» olib tashlandi"},
+                ]}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["scores"]["imlo"], 2)
+
+    def test_real_spelling_error_is_still_counted(self):
+        text = "Bu masala tobiiyki har bir oilada muhim o'rin tutadi."
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "errors": [{"quote": "tobiiyki", "fix": "tabiiyki",
+                            "type": "imlo", "rule": "imlo xatosi"}]}
+        report = ec.normalize_report(data, text, "uz")
+        self.assertEqual(len(report["errors"]), 1)
+
+    def test_advice_does_not_ask_for_a_section_that_exists(self):
+        data = {"scores": {key: 2 for key in ec.CRITERIA_KEYS},
+                "sections": {"xulosa": True},
+                "advice": ["Xulosa bo'limini qo'shing, asosiy fikrlarni yakunlang.",
+                           "Dalillarni statistik ma'lumot bilan boyiting."]}
+        report = ec.normalize_report(data, LONG_TEXT, "uz")
+        self.assertTrue(all("qo'shing" not in item for item in report["advice"]))
+        self.assertIn("Dalillarni", " ".join(report["advice"]))
+
+    def test_garbled_ocr_text_is_detected(self):
+        self.assertTrue(ec._looks_garbled(
+            "ƃuıʇɹɐʇs ɯǝlqoɹd ʇxǝʇ ɹo ʇɐɥʇ ʇı ˙ʇxǝʇ lɐuƃıs"))
+        self.assertFalse(ec._looks_garbled(LONG_TEXT))
 
     def test_short_ocr_text_keeps_no_unexplained_zero_bands(self):
         """Rasmdan 100 so'zdan kam o'qilsa ham bandlar izohsiz 0 bo'lmaydi.
@@ -182,7 +226,6 @@ class EssayCheckerTest(unittest.TestCase):
                 "notes": {}, "errors": [],
                 "sections": {"kirish": True, "asosiy": True, "xulosa": True}}
         report = ec.normalize_report(data, text, "uz", "", from_image=True)
-        self.assertIn("ocr_short", report["flags"])
         for key in ("uslub", "qarashlar", "dalillar", "qismlar"):
             self.assertGreater(report["scores"][key], 0, key)
         self.assertEqual(report["scores"]["qismlar"], 2)
@@ -405,9 +448,9 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("copied", report["flags"])
         self.assertTrue(ec._unscored(report))
         # Rasmiy «0/2 ball» qoidalarida bandlar haqiqatan 0 bo'ladi.
-        short = self._report(text="Qisqa matn.")
-        self.assertIn("short", short["flags"])
-        self.assertFalse(ec._unscored(short))
+        settled = self._report(text="")
+        self.assertIn("blank", settled["flags"])
+        self.assertFalse(ec._unscored(settled))
 
     def test_only_introduction_gets_zero(self):
         report = self._report({"sections": {"kirish": True, "asosiy": False, "xulosa": False}})
@@ -483,7 +526,8 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("epigraf yozilgan", body)
 
     def test_report_lists_every_band_and_total(self):
-        report = self._report({"errors": [{"quote": "taraqqiyotining", "fix": "taraqqiyotning",
+        # Haqiqiy imlo xatosi: o'zak harflari o'zgargan (asosiy → assosiy).
+        report = self._report({"errors": [{"quote": "asosiy", "fix": "assosiy",
                                             "type": "imlo", "rule": "imlo qoidasi"}],
                                "review": "Yaxshi ish."})
         text = ec.format_report(report, "uz")
@@ -491,7 +535,7 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("23,5/24 ball (98%)", text)
         self.assertIn("7. Imlo — 1,5/2", text)
         self.assertIn("12. Adabiy til me'yorlari — 2/2", text)
-        self.assertIn("taraqqiyotining", text)
+        self.assertIn("assosiy", text)
         self.assertNotIn("<", text)
 
     def test_report_shows_scale_and_structure(self):
@@ -866,12 +910,15 @@ class EssayCheckerTest(unittest.TestCase):
             report = asyncio.run(ec.analyze_essay(LONG_TEXT, "uz", "Ta'lim"))
         finally:
             ai_api._chat_complete = original
-        # 1 — to'liq hisobot, 2 — QAYTA BAHOLASH, 3 — qisqa (faqat ballar)
-        # so'rovi: uzun topshiriq daqiqalik token limitiga urilganda ham ball
-        # olish yo'li qolsin.
-        self.assertEqual(len(calls), 3)
+        # 1 — to'liq hisobot, 2 — QAYTA BAHOLASH, 3–4 — qisqa (faqat ballar)
+        # so'rovi ikki marta: sxemadagi nollarni nusxa ko'chirgan javob
+        # hisobotga o'tmasligi kerak. Uzun topshiriq daqiqalik token limitiga
+        # urilganda ham ball olish yo'li qolsin.
+        self.assertEqual(len(calls), 4)
         self.assertIn("QAYTA BAHOLASH", calls[1])
         self.assertIn("Faqat JSON qaytaring", calls[2])
+        self.assertIn("avvalgi javobda barcha bandlar 0", calls[3])
+        self.assertIn("nusxa ko'chirmang", calls[2])
         self.assertTrue(report["not_graded"])
         self.assertEqual(report["reason"], "no_scores")
         # Yaroqli essega yolg'on ball qo'yilmaydi.
@@ -1186,8 +1233,9 @@ class EssayCheckerTest(unittest.TestCase):
         self.assertIn("75 ballik shkala: 71/75", body)
         self.assertTrue(body.rstrip().split("\n")[-1].startswith("🧮 Yakuniy natija"))
 
-    def test_final_total_follows_the_official_rule_for_short_essay(self):
-        report = self._report(text="Qisqa matn.")
+    def test_final_total_follows_the_official_rule(self):
+        # Jami ballni hajm emas, rasmiy qoida (ko'chirilgan ish → 2 ball) belgilaydi.
+        report = self._report({"plagiarism_suspected": True})
         body = ec.format_report(report, "uz")
         self.assertIn("🧮 Yakuniy natija: 2/24 ball (rasmiy qoida bo'yicha baholandi)", body)
 
