@@ -114,6 +114,22 @@ def balance_kb(lang="uz"):
     ]
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
+
+# ===== Yordam: adminga savol =====
+def ask_admin_kb(lang="uz"):
+    """Yordam xabaridagi «Adminga savol yozish» tugmasi."""
+    rows = [[InlineKeyboardButton(text=t("btn_ask_admin", lang),
+                                  callback_data="ask:admin")]]
+    return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
+
+
+def admin_reply_kb(uid, lang="uz"):
+    """Adminga kelgan savol ostidagi «Javob berish» tugmasi."""
+    rows = [[InlineKeyboardButton(text="↩️ Javob berish",
+                                  callback_data=f"sup:reply:{int(uid)}")]]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 # ===== Bot tilini tanlash =====
 def bot_lang_kb():
     rows = [

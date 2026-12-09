@@ -35,6 +35,11 @@ class TopUp(StatesGroup):
 class Chat(StatesGroup):
     active = State()
 
+
+class Support(StatesGroup):
+    """Foydalanuvchi adminga savol yozadi, javob shu chatga qaytadi."""
+    ask = State()
+
 class Admin(StatesGroup):
     broadcast = State()
     user_lookup = State()
@@ -47,3 +52,4 @@ class Admin(StatesGroup):
     payment_type = State()
     payment_number = State()
     set_channel = State()
+    reply = State()   # Foydalanuvchi savoliga javob yozish

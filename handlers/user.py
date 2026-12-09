@@ -12,8 +12,9 @@ import database as db
 from texts import t
 from keyboards import _paint
 from keyboards import (main_kb, mini_app_kb, bot_lang_kb, check_review_kb,
-                       services_all_kb, chat_kb, chat_labels)
-from states import TopUp, Chat, Creation
+                       services_all_kb, chat_kb, chat_labels, ask_admin_kb,
+                       admin_reply_kb)
+from states import TopUp, Chat, Creation, Support
 from services import (PRICED_SERVICES, SUBSCRIPTION_PLANS,
                       service_name, ALL_LANGS)
 
@@ -210,7 +211,45 @@ async def cmd_help(message: Message):
         await _sub_message(message.bot, message, lang); return
     lang = await _lang(message.from_user.id)
     await message.answer(t("help_text", lang, support=config.SUPPORT_CHAT,
-                           admin=config.ADMIN_USERNAME, limit=await db.get_daily_limit()))
+                           admin=config.ADMIN_USERNAME, limit=await db.get_daily_limit()),
+                         reply_markup=ask_admin_kb(lang))
+
+
+@router.callback_query(F.data == "ask:admin")
+async def cb_ask_admin(call: CallbackQuery, state: FSMContext):
+    """Yordam bo'limi: «Adminga savol yozish» tugmasi."""
+    lang = await _lang(call.from_user.id)
+    await state.set_state(Support.ask)
+    try:
+        await call.message.answer(t("ask_admin_prompt", lang))
+    except Exception:
+        await call.bot.send_message(call.from_user.id, t("ask_admin_prompt", lang))
+    await call.answer()
+
+
+@router.message(Support.ask)
+async def support_question(message: Message, state: FSMContext):
+    """Savol matnini adminga yuboradi; admin javobi foydalanuvchiga qaytadi."""
+    lang = await _lang(message.from_user.id)
+    text = (message.text or "").strip()
+    if not text:
+        await message.answer(t("ask_admin_prompt", lang))
+        return
+    user = message.from_user
+    name = " ".join(part for part in (user.first_name, user.last_name) if part) or "—"
+    try:
+        await message.bot.send_message(
+            int(config.ADMIN_ID),
+            t("admin_new_question", "uz", name=html.escape(name), uid=user.id,
+              text=html.escape(text[:3000])),
+            reply_markup=admin_reply_kb(user.id))
+    except Exception as exc:
+        print(f"[support] savol adminga yuborilmadi: {type(exc).__name__}: {exc}", flush=True)
+        await message.answer(t("ask_admin_fail", lang))
+        return
+    print(f"[support] savol yuborildi: uid={user.id}", flush=True)
+    await state.clear()
+    await message.answer(t("ask_admin_sent", lang), reply_markup=main_kb(lang))
 
 @router.message(Command("reset"))
 async def cmd_reset(message: Message, state: FSMContext):

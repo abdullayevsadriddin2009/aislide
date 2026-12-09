@@ -169,6 +169,10 @@ def ensure():
                 if paused:
                     print(f"[ai_pool] {paused} ta o'lik manzil (tunnel/localhost) o'chirildi",
                           flush=True)
+                revived = _revive_freellmapi(con)
+                if revived:
+                    print(f"[ai_pool] {revived} ta FreeLLMAPI kaliti qayta yoqildi",
+                          flush=True)
                 fixed = _relink_google_keys(con)
                 if fixed:
                     print(f"[ai_pool] {fixed} ta Google kaliti relay manziliga ulandi",
@@ -210,12 +214,25 @@ def _is_tunnel_base(base_url):
 
 def _pause_dead_endpoints(con):
     paused = 0
-    rows = con.execute("SELECT id, base_url, active FROM ai_keys WHERE active=1").fetchall()
+    rows = con.execute("SELECT id, base_url, active, provider FROM ai_keys WHERE active=1").fetchall()
     for row in rows:
+        # FreeLLMAPI ataylab tunnel orqali ishlaydi (uy kompyuteridagi router).
+        # Uni «o'lik» deb o'chirsa, provayder ro'yxatdan butunlay yo'qoladi va
+        # `/testapi` da ham ko'rinmaydi. Manzil javob bermasa, oddiy navbat
+        # zaxira provayderlarga o'tadi.
+        if str(row["provider"] or "").lower() == "freellmapi":
+            continue
         if _is_tunnel_base(row["base_url"]):
             con.execute("UPDATE ai_keys SET active=0 WHERE id=?", (row["id"],))
             paused += 1
     return paused
+
+
+def _revive_freellmapi(con):
+    """Avval «o'lik tunnel» deb o'chirilgan FreeLLMAPI kalitini qayta yoqadi."""
+    cur = con.execute(
+        "UPDATE ai_keys SET active=1 WHERE provider='freellmapi' AND active=0")
+    return cur.rowcount or 0
 
 
 def _relink_google_keys(con):

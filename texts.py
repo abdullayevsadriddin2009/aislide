@@ -1085,6 +1085,80 @@ TEXTS = {
 }
 }
 
+# ===== Admin bilan savol-javob (yordam bo'limi) =====
+# Alohida blok: 6 tilga bir joyda qo'shiladi.
+_ADMIN_QA = {
+    "uz": {
+        "btn_ask_admin": "✍️ Adminga savol yozish",
+        "ask_admin_prompt": "✍️ <b>Adminga savol</b>\n\nSavolingizni bitta xabar qilib yozing. Javob shu chatga keladi.",
+        "ask_admin_sent": "✅ Savolingiz adminga yuborildi. Javob shu chatga keladi.",
+        "ask_admin_fail": "⚠️ Savol yuborilmadi. Keyinroq qayta urinib ko'ring.",
+        "admin_new_question": "📨 <b>Yangi savol</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ <b>{uid}</b> foydalanuvchisiga javob yozing:",
+        "admin_reply_sent": "✅ Javob foydalanuvchiga yuborildi.",
+        "admin_reply_fail": "❌ Javob yuborilmadi: foydalanuvchi botni bloklagan bo'lishi mumkin.",
+        "user_reply_from_admin": "📩 <b>Admin javobi</b>\n\n{text}",
+    },
+    "ru": {
+        "btn_ask_admin": "✍️ Написать админу",
+        "ask_admin_prompt": "✍️ <b>Вопрос админу</b>\n\nНапишите вопрос одним сообщением. Ответ придёт в этот чат.",
+        "ask_admin_sent": "✅ Вопрос отправлен админу. Ответ придёт в этот чат.",
+        "ask_admin_fail": "⚠️ Вопрос не отправлен. Попробуйте позже.",
+        "admin_new_question": "📨 <b>Новый вопрос</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ Напишите ответ пользователю <b>{uid}</b>:",
+        "admin_reply_sent": "✅ Ответ отправлен.",
+        "admin_reply_fail": "❌ Ответ не отправлен: возможно, пользователь заблокировал бота.",
+        "user_reply_from_admin": "📩 <b>Ответ админа</b>\n\n{text}",
+    },
+    "en": {
+        "btn_ask_admin": "✍️ Ask the admin",
+        "ask_admin_prompt": "✍️ <b>Question to the admin</b>\n\nWrite your question in one message. The answer comes to this chat.",
+        "ask_admin_sent": "✅ Your question was sent to the admin. The answer comes to this chat.",
+        "ask_admin_fail": "⚠️ The question was not sent. Try again later.",
+        "admin_new_question": "📨 <b>New question</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ Write the answer to user <b>{uid}</b>:",
+        "admin_reply_sent": "✅ The answer was sent.",
+        "admin_reply_fail": "❌ The answer was not sent: the user may have blocked the bot.",
+        "user_reply_from_admin": "📩 <b>Admin's answer</b>\n\n{text}",
+    },
+    "tr": {
+        "btn_ask_admin": "✍️ Yöneticiye soru yaz",
+        "ask_admin_prompt": "✍️ <b>Yöneticiye soru</b>\n\nSorunuzu tek mesajda yazın. Cevap bu sohbete gelir.",
+        "ask_admin_sent": "✅ Sorunuz yöneticiye gönderildi. Cevap bu sohbete gelir.",
+        "ask_admin_fail": "⚠️ Soru gönderilemedi. Sonra tekrar deneyin.",
+        "admin_new_question": "📨 <b>Yeni soru</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ <b>{uid}</b> kullanıcısına cevap yazın:",
+        "admin_reply_sent": "✅ Cevap gönderildi.",
+        "admin_reply_fail": "❌ Cevap gönderilemedi: kullanıcı botu engellemiş olabilir.",
+        "user_reply_from_admin": "📩 <b>Yönetici cevabı</b>\n\n{text}",
+    },
+    "de": {
+        "btn_ask_admin": "✍️ Admin fragen",
+        "ask_admin_prompt": "✍️ <b>Frage an den Admin</b>\n\nSchreiben Sie Ihre Frage in einer Nachricht. Die Antwort kommt in diesen Chat.",
+        "ask_admin_sent": "✅ Die Frage wurde an den Admin gesendet. Die Antwort kommt in diesen Chat.",
+        "ask_admin_fail": "⚠️ Die Frage wurde nicht gesendet. Versuchen Sie es später erneut.",
+        "admin_new_question": "📨 <b>Neue Frage</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ Schreiben Sie die Antwort an Nutzer <b>{uid}</b>:",
+        "admin_reply_sent": "✅ Die Antwort wurde gesendet.",
+        "admin_reply_fail": "❌ Die Antwort wurde nicht gesendet: Der Nutzer hat den Bot vielleicht blockiert.",
+        "user_reply_from_admin": "📩 <b>Antwort des Admins</b>\n\n{text}",
+    },
+    "fr": {
+        "btn_ask_admin": "✍️ Écrire à l'admin",
+        "ask_admin_prompt": "✍️ <b>Question à l'admin</b>\n\nÉcrivez votre question en un message. La réponse arrive dans ce chat.",
+        "ask_admin_sent": "✅ Votre question a été envoyée à l'admin. La réponse arrive dans ce chat.",
+        "ask_admin_fail": "⚠️ La question n'a pas été envoyée. Réessayez plus tard.",
+        "admin_new_question": "📨 <b>Nouvelle question</b>\n👤 {name}\n🆔 <code>{uid}</code>\n\n{text}",
+        "admin_reply_prompt": "↩️ Écrivez la réponse à l'utilisateur <b>{uid}</b> :",
+        "admin_reply_sent": "✅ La réponse a été envoyée.",
+        "admin_reply_fail": "❌ La réponse n'a pas été envoyée : l'utilisateur a peut-être bloqué le bot.",
+        "user_reply_from_admin": "📩 <b>Réponse de l'admin</b>\n\n{text}",
+    },
+}
+for _qa_lang, _qa_items in _ADMIN_QA.items():
+    TEXTS.setdefault(_qa_lang, {}).update(_qa_items)
+
+
 def t(key, lang="uz", **kwargs):
     """6 til uchun matn. Fallback zanjiri: lang → en → uz → kalit."""
     lang = str(lang).lower()

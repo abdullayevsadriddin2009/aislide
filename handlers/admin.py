@@ -10,7 +10,7 @@ import database as db
 from texts import t, btn_all  # btn_all qo'shildi (barcha tillardagi tugma matnlari uchun)
 from states import Admin
 from keyboards import (admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb,
-                       channel_sub_kb, admin_user_kb)
+                       channel_sub_kb, admin_user_kb, admin_reply_kb)
 from services import PRICED_SERVICES, service_name
 
 router = Router()
@@ -569,6 +569,50 @@ async def adm_channel_save(message: Message, state: FSMContext):
     await db.set_setting("channel_username", ch)
     await state.clear()
     await message.answer(t("adm_channel_saved", lang, channel=ch), reply_markup=admin_kb(lang))
+
+# ===== Yordam: foydalanuvchi savoliga javob =====
+@router.callback_query(F.data.startswith("sup:reply:"))
+async def adm_support_reply(call: CallbackQuery, state: FSMContext):
+    """Savol ostidagi «Javob berish» tugmasi: javob matnini kutadi."""
+    if not is_admin(call.from_user.id):
+        await call.answer(t("not_admin", await _lang_safe(call.from_user.id)))
+        return
+    try:
+        uid = int(call.data.split(":")[2])
+    except (IndexError, ValueError):
+        await call.answer("Xato tugma", show_alert=True)
+        return
+    lang = await _admin_lang()
+    await state.set_state(Admin.reply)
+    await state.update_data(reply_uid=uid)
+    await call.message.answer(t("admin_reply_prompt", lang, uid=uid))
+    await call.answer()
+
+
+@router.message(Admin.reply)
+async def adm_support_reply_send(message: Message, state: FSMContext):
+    """Admin javobini foydalanuvchiga yuboradi."""
+    if not is_admin(message.from_user.id): return
+    lang = await _admin_lang()
+    data = await state.get_data()
+    uid = data.get("reply_uid")
+    text = (message.text or "").strip()
+    if not uid or not text:
+        await message.answer(t("admin_reply_prompt", lang, uid=uid or "—"))
+        return
+    user_lang = await _lang_safe(uid)
+    try:
+        await message.bot.send_message(
+            int(uid),
+            t("user_reply_from_admin", user_lang, text=html.escape(text[:4000])))
+    except Exception as exc:
+        print(f"[support] javob yuborilmadi: uid={uid} {type(exc).__name__}: {exc}", flush=True)
+        await message.answer(t("admin_reply_fail", lang))
+        return
+    print(f"[support] javob yuborildi: uid={uid}", flush=True)
+    await state.clear()
+    await message.answer(t("admin_reply_sent", lang), reply_markup=admin_kb(lang))
+
 
 # ===== Orqaga =====
 @router.message(F.from_user.id == config.ADMIN_ID, F.text.in_(btn_all("btn_back")) | F.text.contains("⬅️"))
