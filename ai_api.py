@@ -4635,6 +4635,20 @@ async def test_api(timeout=45, concurrency=6):
 
     no_key, empty, groups = [], [], []
     bad_keys = {}
+    # FreeLLMAPI alohida qatorda ko'rsatiladi. Kalit yoki tunnel manzili
+    # qo'yilmasa u provayderlar ro'yxatiga umuman kirmaydi va admin sababini
+    # ko'rmaydi — «nega FreeLLMAPI yo'q?» degan savol shu bilan yopiladi.
+    freellmapi_note = None
+    _fm_key = str(FREELLMAPI_KEY or "").strip()
+    _fm_url = str(FREELLMAPI_URL or "").strip().rstrip("/")
+    if not _fm_key:
+        freellmapi_note = ("❌ FreeLLMAPI (router): FREELLMAPI_KEY yo'q — Render → "
+                           "Environment bo'limiga kalitni qo'shib, qayta deploy qiling")
+    elif not _fm_url or "127.0.0.1" in _fm_url or "localhost" in _fm_url:
+        shown = _fm_url or 'bo\'sh'
+        freellmapi_note = ("❌ FreeLLMAPI (router): FREELLMAPI_URL tunnel manzili emas "
+                           f"({shown}) — Render uy kompyuteriga yeta olmaydi. "
+                           "Kompyuterda tunnel ochib, manzilini shu yerga yozing")
     try:
         import ai_pool
         probe_apis = ai_pool.runtime_apis() or API_LIST
@@ -4730,6 +4744,8 @@ async def test_api(timeout=45, concurrency=6):
         return "AI provayderlar sozlanmagan."
 
     lines = []
+    if freellmapi_note:
+        lines.append(freellmapi_note)
     for api in report_apis:
         name = api["name"]
         if name in bad_keys:
