@@ -16,3 +16,8 @@ mini/
 
 # Dizayn kartochkalari keshi (ish paytida yaratiladi)
 design_previews/
+# Tunnel yordamchisi: binar fayllar va maxfiy sozlamalar
+tunnel/bin/
+tunnel/tunnel.env
+tunnel/tunnel.log*
+tunnel/current_url.txt
