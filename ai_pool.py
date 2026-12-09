@@ -78,8 +78,8 @@ _PROVIDER_MODELS = {
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "mistral": ("open-mistral-nemo", "mistral-small-latest",
                 "open-mistral-7b", "mistral-large-latest"),
-    # Router model nomlarini o'zi beradi: ro'yxat `/v1/models` dan olinadi.
-    "freellmapi": (),
+    # `auto` — router eng yaxshi mavjud modelni o'zi tanlaydi.
+    "freellmapi": ("auto",),
     "openai": (),
 }
 

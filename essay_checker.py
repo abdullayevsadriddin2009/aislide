@@ -184,8 +184,9 @@ CHAT_VISION_MODELS = {
     "huggingface": ("Qwen/Qwen2.5-VL-7B-Instruct",),
     "openai": ("gpt-4o-mini",),
     # Router o'zi model tanlaydi; kalitda ko'rsatilgan modellar ustuvor.
-    "freellmapi": ("gemini-2.5-flash", "google/gemini-2.5-flash",
-                   "qwen/qwen2.5-vl-72b-instruct"),
+    # `auto` routerning o'zida rasmni ko'radigan modelga yo'naltiriladi
+    # (tekshirildi: qo'lyozma o'rniga oddiy matn rasmini to'g'ri o'qidi).
+    "freellmapi": ("auto",),
 }
 # Bir sahifa uchun jami urinish byudjeti (barcha provayderlar bo'yicha).
 # 8 ta so'rov bitta sahifada bepul kvotani yeb qo'yardi; natijada keyingi

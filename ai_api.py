@@ -216,9 +216,13 @@ def _freellmapi_api():
         "type": "openai",
         # Bo'sh ro'yxat: model nomlari routerning `/v1/models` katalogidan
         # avtomatik olinadi va eng kuchli model birinchi sinaladi.
-        "models": [model] if model and model.lower() != "auto" else [],
-        # Uy kompyuteri o'chiq bo'lsa so'rov osilib qolmasin: qisqa kutish.
-        "timeout": 10,
+        # `auto` — routerning o'zi eng yaxshi mavjud modelni tanlaydi (rasmni
+        # ham o'qiydi). Kalitda aniq model yozilgan bo'lsa, o'sha ishlatiladi.
+        "models": [model] if model else ["auto"],
+        # Kompyuter o'chiq bo'lsa manzil darhol javob bermaydi (ulanib
+        # bo'lmadi) — kutish vaqti bekorga o'tmaydi. Uzun javob esa to'liq
+        # yozilib ulgurishi uchun 60 soniya beriladi.
+        "timeout": 60,
     }
 
 
