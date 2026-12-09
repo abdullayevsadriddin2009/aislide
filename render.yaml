@@ -72,6 +72,15 @@ services:
         sync: false
       - key: CLOUDFLARE_KEY
         sync: false
+      # FreeLLMAPI (unified LLM router) — birinchi sinaladi. URL: uy
+      # kompyuteridagi router uchun tunnel manzili (https://...), keyin
+      # `/v1`; key: FreeLLMAPI oynasidagi unified API key.
+      - key: FREELLMAPI_URL
+        sync: false
+      - key: FREELLMAPI_KEY
+        sync: false
+      - key: FREELLMAPI_MODEL
+        sync: false                # bo'sh = model katalogdan tanlanadi
       - key: OPENROUTER_KEY
         sync: false
       - key: GOOGLE_KEY_1

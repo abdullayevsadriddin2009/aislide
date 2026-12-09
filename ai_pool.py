@@ -47,6 +47,9 @@ _PROVIDER_BASE = {
     "huggingface": "https://router.huggingface.co/v1",
     "deepseek": "https://api.deepseek.com/v1",
     "mistral": "https://api.mistral.ai/v1",
+    # FreeLLMAPI — unified LLM router. Standart manzil faqat o'sha kompyuterda
+    # ishlaydi; Render uchun FREELLMAPI_URL ga tunnel manzili yoziladi.
+    "freellmapi": os.getenv("FREELLMAPI_URL", "http://127.0.0.1:31415/v1").strip(),
     "openai": "",
 }
 
@@ -75,6 +78,8 @@ _PROVIDER_MODELS = {
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "mistral": ("open-mistral-nemo", "mistral-small-latest",
                 "open-mistral-7b", "mistral-large-latest"),
+    # Router model nomlarini o'zi beradi: ro'yxat `/v1/models` dan olinadi.
+    "freellmapi": (),
     "openai": (),
 }
 
@@ -252,7 +257,10 @@ def _env_keys():
             # GOOGLE_BASE_URL (relay) qo'yilganda ham Google kaliti google
             # provayderi bo'lib qolishi kerak — aks holda u openai deb sanalib,
             # rasm o'qishda ishlatilmaydi.
-            provider = "google" if (str(api.get("type")) == "google"
+            if "freellmapi" in str(api.get("name") or "").lower():
+                provider = "freellmapi"
+            else:
+                provider = "google" if (str(api.get("type")) == "google"
                                     or "generativelanguage" in base) else (
                 "groq" if "groq.com" in base else (
                     "cloudflare" if "cloudflare" in base else (
@@ -460,7 +468,7 @@ def runtime_apis():
             # ro'yxat `/models` manzilidan jonli olinadi
             # (`ai_api._models_for_api`).
             base = row["base_url"] or _PROVIDER_BASE.get(provider, "")
-            if provider in ("openai", "huggingface") and base:
+            if provider in ("openai", "huggingface", "freellmapi") and base:
                 apis.append({
                     "key_id": row["id"],
                     "name": row["label"] or provider,
@@ -492,7 +500,7 @@ PROVIDER_MODELS = _PROVIDER_MODELS
 
 def provider_choices():
     return ("groq", "google", "cloudflare", "huggingface", "deepseek",
-            "mistral", "openai")
+            "mistral", "freellmapi", "openai")
 
 
 def mask(value):

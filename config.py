@@ -32,6 +32,13 @@ HF_TOKEN = (os.environ.get("HF_TOKEN", "")
 # DeepSeek va Mistral AI kalitlari (OpenAI-mos API).
 DEEPSEEK_KEY = os.environ.get("DEEPSEEK_KEY", "").strip()
 MISTRAL_KEY = os.environ.get("MISTRAL_KEY", "").strip()
+# FreeLLMAPI — bitta OpenAI-mos router (o'z kompyuterida ishlaydi).
+# Manzil `http://127.0.0.1:31415/v1` faqat o'sha kompyuterdan ochiladi;
+# Render'dan ishlashi uchun tunnel (masalan, cloudflared) manzili yoziladi.
+FREELLMAPI_URL = os.environ.get("FREELLMAPI_URL", "http://127.0.0.1:31415/v1").strip()
+FREELLMAPI_KEY = os.environ.get("FREELLMAPI_KEY", "").strip()
+# Bo'sh bo'lsa model `/v1/models` katalogidan avtomatik tanlanadi.
+FREELLMAPI_MODEL = os.environ.get("FREELLMAPI_MODEL", "").strip()
 # Hugging Face Storage Buckets (S3-mos): ixtiyoriy zaxira saqlash.
 HF_S3_ENDPOINT = os.environ.get("HF_S3_ENDPOINT", "").strip()
 HF_S3_BUCKET = os.environ.get("HF_S3_BUCKET", "").strip()

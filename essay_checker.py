@@ -183,6 +183,9 @@ CHAT_VISION_MODELS = {
     "openrouter": ("google/gemini-2.5-flash", "qwen/qwen2.5-vl-72b-instruct"),
     "huggingface": ("Qwen/Qwen2.5-VL-7B-Instruct",),
     "openai": ("gpt-4o-mini",),
+    # Router o'zi model tanlaydi; kalitda ko'rsatilgan modellar ustuvor.
+    "freellmapi": ("gemini-2.5-flash", "google/gemini-2.5-flash",
+                   "qwen/qwen2.5-vl-72b-instruct"),
 }
 # Bir sahifa uchun jami urinish byudjeti (barcha provayderlar bo'yicha).
 # 8 ta so'rov bitta sahifada bepul kvotani yeb qo'yardi; natijada keyingi
@@ -1446,7 +1449,9 @@ def _model_strength(model):
     return max(sizes) if sizes else 0.0
 
 
-_OCR_FIRST_PROVIDERS = ("groq", "cloudflare")
+# FreeLLMAPI birinchi: uy kompyuteridagi router javob bersa, qo'lyozma shu
+# yerdan o'qiladi; javob bermasa, keyingi provayderlar sinaladi.
+_OCR_FIRST_PROVIDERS = ("freellmapi", "groq", "cloudflare")
 
 
 def _vision_candidates(models):
@@ -1692,7 +1697,11 @@ async def _ocr_candidates(rows):
             wanted = CHAT_VISION_MODELS.get(provider) or ()
             if not wanted:
                 continue
-            models = [model for model in configured if model in wanted] or list(wanted)
+            if provider == "freellmapi":
+                # Router model nomlarini o'zi biladi: kalitdagi ro'yxat ustuvor.
+                models = configured or list(wanted)
+            else:
+                models = [model for model in configured if model in wanted] or list(wanted)
             group = [(row, model, "chat") for model in models]
         if group:
             groups.append(group)

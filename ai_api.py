@@ -22,7 +22,8 @@ from dotenv import load_dotenv
 load_dotenv()
 from config import (AI_API_URL, AI_API_KEY, AI_MODEL, AI_TIMEOUT, GEN_TIMEOUT,
                     DATA_DIR, AI_PROXY, AI_ATTEMPT_BUDGET, IMAGE_MAX_SIDE,
-                    GOOGLE_BASE_URL)
+                    GOOGLE_BASE_URL, FREELLMAPI_URL, FREELLMAPI_KEY,
+                    FREELLMAPI_MODEL)
 
 LAST_ERROR = "hali sinanmadi"
 
@@ -194,9 +195,40 @@ def _primary_api():
     }
 
 
+def _freellmapi_api():
+    """FreeLLMAPI — unified LLM router (OpenAI-mos `/v1/chat/completions`).
+
+    It is tried before every other provider: when the user's computer with the
+    router is on, all work goes through it. When the address does not answer
+    (computer off, tunnel closed), the short timeout fails fast and the usual
+    Groq/Cloudflare/Google failover continues. The address is never hardcoded:
+    Render can only reach the router through the public tunnel set in
+    `FREELLMAPI_URL`.
+    """
+    base = str(FREELLMAPI_URL or "").strip().rstrip("/")
+    if not FREELLMAPI_KEY or not base:
+        return None
+    model = str(FREELLMAPI_MODEL or "").strip()
+    return {
+        "name": "FreeLLMAPI (router)",
+        "base_url": base,
+        "api_key": FREELLMAPI_KEY,
+        "type": "openai",
+        # Bo'sh ro'yxat: model nomlari routerning `/v1/models` katalogidan
+        # avtomatik olinadi va eng kuchli model birinchi sinaladi.
+        "models": [model] if model and model.lower() != "auto" else [],
+        # Uy kompyuteri o'chiq bo'lsa so'rov osilib qolmasin: qisqa kutish.
+        "timeout": 10,
+    }
+
+
 _primary_api_config = _primary_api()
 if _primary_api_config:
     API_LIST.insert(0, _primary_api_config)
+_freellmapi_config = _freellmapi_api()
+if _freellmapi_config:
+    # Eng oldinda: router javob bersa, ish shu yerdan ketadi.
+    API_LIST.insert(0, _freellmapi_config)
 
 CURRENT_API_INDEX = 0
 CURRENT_MODEL_INDEX = 0
@@ -3607,6 +3639,8 @@ async def _try_post(api, model, payload):
     global LAST_ERROR
     if not api["api_key"]:
         LAST_ERROR = f"Kalit yo'q: {api['name']}"; return None, None, LAST_ERROR
+    # Provayderga xos kutish vaqti (FreeLLMAPI uy kompyuterida: 10s).
+    wait = int(api.get("timeout") or AI_TIMEOUT)
     try:
         if api["type"] == "google":
             url = f"{api['base_url']}/models/{model}:generateContent?key={api['api_key']}"
@@ -3638,9 +3672,9 @@ async def _try_post(api, model, payload):
                 elif _google_thinks(model):
                     data["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
                 async with aiohttp.ClientSession(
-                        timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT),
+                        timeout=aiohttp.ClientTimeout(total=wait),
                         proxy=AI_PROXY or None) as session:
-                    async with session.post(url, json=data, timeout=AI_TIMEOUT) as resp:
+                    async with session.post(url, json=data, timeout=wait) as resp:
                         body = await resp.text()
                         if resp.status == 200:
                             LAST_ERROR = None
@@ -3667,10 +3701,10 @@ async def _try_post(api, model, payload):
             url = f"{api['base_url']}/chat/completions"
             p = dict(payload); p["model"] = model
             async with aiohttp.ClientSession(
-                    timeout=aiohttp.ClientTimeout(total=AI_TIMEOUT),
+                    timeout=aiohttp.ClientTimeout(total=wait),
                     proxy=AI_PROXY or None) as session:
                 for attempt in range(2):
-                    async with session.post(url, headers=headers, json=p, timeout=AI_TIMEOUT) as resp:
+                    async with session.post(url, headers=headers, json=p, timeout=wait) as resp:
                         body = await resp.text()
                         if resp.status == 200:
                             LAST_ERROR = None
