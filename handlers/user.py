@@ -231,6 +231,9 @@ async def cb_ask_admin(call: CallbackQuery, state: FSMContext):
 async def support_question(message: Message, state: FSMContext):
     """Savol matnini adminga yuboradi; admin javobi foydalanuvchiga qaytadi."""
     lang = await _lang(message.from_user.id)
+    # Menyu tugmasi bosilsa — savol rejimini yopib, kerakli bo'limni ochamiz.
+    if await handle_menu_action(message, state):
+        return
     text = (message.text or "").strip()
     if not text:
         await message.answer(t("ask_admin_prompt", lang))

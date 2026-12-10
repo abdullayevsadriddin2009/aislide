@@ -20,7 +20,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 import database as db
 import essay_checker
-from keyboards import _paint, balance_kb
+from keyboards import _paint, balance_kb, ADMIN_CHECK_BTN
 from chat_format import split_text
 from services import service_name
 from states import Check
@@ -38,7 +38,7 @@ LANGS = ("uz", "ru", "en", "tr", "de", "fr")
 # 5-6 varaqni albom qilib emas, ketma-ket alohida yuboradi. Ikkala holatda ham
 # sahifalarni birlashtirish uchun har bir rasm kelganda qisqa vaqt kutamiz va
 # yangi sahifa kelgach taymerni qaytadan boshlaymiz.
-_ALBUM_WAIT = 3.0
+_ALBUM_WAIT = 4.0
 _ALBUM_MAX = 12
 _ALBUMS = {}
 # Sahifalar sekin, birma-bir yuborilsa ham bitta ish bo'lib qolishi uchun
@@ -77,6 +77,8 @@ def _confirm_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=_paint([
         [InlineKeyboardButton(text=t("check_go", lang), callback_data="check:go")],
         [InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="check:cancel")],
+        # Eng pastda: faqat admin profilga kiradi, tekshiruvni boshlamaydi.
+        [InlineKeyboardButton(text=ADMIN_CHECK_BTN, callback_data="adm:enter")],
     ]))
 
 
@@ -467,7 +469,11 @@ async def topic_received(message: Message, state: FSMContext):
         # Mavzu rasm ko'rinishida ham qabul qilinadi: topshiriq varaqasi yoki
         # mavzu yozilgan daftar surati. Rasmda ishning o'zi bo'lsa (uzun matn) —
         # mavzusiz tekshirish davom etadi.
-        if _is_image(message) and await _topic_from_image(message, state, lang):
+        # Albom (6-10 varaq) — bu mavzu emas, ishning o'zi. Albomning birinchi
+        # varag'i qisqa (sarlavha) bo'lsa ham u mavzu bo'lib qolmasin: aks holda
+        # o'sha varaq ishdan tushib qolardi va ortiqcha o'qish so'rovi ketardi.
+        if (not message.media_group_id and _is_image(message)
+                and await _topic_from_image(message, state, lang)):
             return
         await state.update_data(check_topic="")
         await state.set_state(Check.essay)

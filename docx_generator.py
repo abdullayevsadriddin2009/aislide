@@ -1226,10 +1226,10 @@ def _mq_font(run, size=14, bold=False, italic=False, color=None):
 
 
 def _mq_setup_page(doc, mq):
-    """A4, hoshiyalar 3/1/2/2 sm, Normal uslubi: TNR 14, 1.5 interval."""
+    """A4, hoshiyalar 3/1,5/2/2 sm (rasmiy talab), Normal: TNR 14, 1.5 interval."""
     section = doc.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)
-    section.left_margin, section.right_margin = Cm(3), Cm(1)
+    section.left_margin, section.right_margin = Cm(3), Cm(1.5)
     section.top_margin, section.bottom_margin = Cm(2), Cm(2)
     section.footer_distance = Cm(1)
     normal = doc.styles["Normal"]
@@ -2562,10 +2562,10 @@ _INSHO_WORDS_TEXT = {
 
 
 def _esse_setup(doc, lang):
-    """Esse: TNR 14, 1.15 qator oralig'i, ikki chet bo'yicha tekislash."""
+    """Esse: TNR 14, 1.5 qator oralig'i (rasmiy talab), ikki chet bo'yicha tekislash."""
     section = doc.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)
-    section.left_margin, section.right_margin = Cm(3), Cm(1)
+    section.left_margin, section.right_margin = Cm(3), Cm(1.5)
     section.top_margin, section.bottom_margin = Cm(2), Cm(2)
     normal = doc.styles["Normal"]
     normal.font.name = "Times New Roman"
@@ -2575,7 +2575,7 @@ def _esse_setup(doc, lang):
     for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
         rfonts.set(qn(attr), "Times New Roman")
     fmt = normal.paragraph_format
-    fmt.line_spacing = 1.15
+    fmt.line_spacing = 1.5
     fmt.space_before = Pt(0)
     fmt.space_after = Pt(6)
     fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -2594,14 +2594,14 @@ def _generate_esse_docx(doc, topic, lang, content_text, author, lbl, extra_data=
     title = doc.add_paragraph()
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     fmt = title.paragraph_format
-    fmt.first_line_indent = Cm(0); fmt.line_spacing = 1.15; fmt.space_after = Pt(4)
+    fmt.first_line_indent = Cm(0); fmt.line_spacing = 1.5; fmt.space_after = Pt(4)
     run = title.add_run(str(topic).strip())
     _mq_font(run, 14, bold=True)
     if str(author or "").strip() and author not in ("-", "—"):
         byline = doc.add_paragraph()
         byline.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         fmt = byline.paragraph_format
-        fmt.first_line_indent = Cm(0); fmt.line_spacing = 1.15; fmt.space_after = Pt(10)
+        fmt.first_line_indent = Cm(0); fmt.line_spacing = 1.5; fmt.space_after = Pt(10)
         _mq_font(byline.add_run(str(author).strip()), 12, italic=True)
 
     # Esse rejasiz: mavzudan keyin darhol matn boshlanadi.
@@ -2616,7 +2616,7 @@ def _generate_esse_docx(doc, topic, lang, content_text, author, lbl, extra_data=
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         fmt = para.paragraph_format
         fmt.first_line_indent = Cm(1.25)
-        fmt.line_spacing = 1.15
+        fmt.line_spacing = 1.5
         fmt.space_after = Pt(8)
         _mq_font(para.add_run(str(text_value).strip()), 14)
 

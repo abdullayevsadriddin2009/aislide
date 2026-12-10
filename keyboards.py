@@ -33,6 +33,12 @@ def _paint(rows):
 
 
 # ===== Asosiy menyu =====
+# Har bir xizmat ro'yxatining pastida turadigan tugma. Matn ataylab tarjima
+# qilinmagan: admin shu so'zni ko'rsa, profilga o'tishini biladi.
+ADMIN_PREP_BTN = "Admin tayyorlaydi"
+ADMIN_CHECK_BTN = "Admin tekshiradi"
+
+
 def mini_app_kb(lang="uz"):
     """Mini App'ni ochuvchi inline tugma (Telegram WebApp)."""
     if not config.WEBAPP_URL:
@@ -201,6 +207,9 @@ def confirm_kb(lang="uz"):
         [InlineKeyboardButton(text=t("btn_confirm", lang), callback_data="confirm:yes"),
          InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
     ]
+    # «Yaratishni boshlash» bosilgandan keyin chiqadigan oynada, eng pastda.
+    # Faqat admin profilga kiradi; yaratishni boshlamaydi.
+    rows.append([InlineKeyboardButton(text=ADMIN_PREP_BTN, callback_data="adm:enter")])
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
 # ===== Fan (slayd) =====

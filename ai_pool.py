@@ -177,6 +177,10 @@ def ensure():
                 if fixed:
                     print(f"[ai_pool] {fixed} ta Google kaliti relay manziliga ulandi",
                           flush=True)
+                rehomed = _relink_freellmapi(con)
+                if rehomed:
+                    print(f"[ai_pool] {rehomed} ta FreeLLMAPI kaliti yangi tunnel manziliga "
+                          "ulandi", flush=True)
                 _SYNCED_PATHS.add(path)
             for key, value in CHAT_DEFAULTS.items():
                 con.execute("INSERT OR IGNORE INTO ai_settings(k,v) VALUES(?,?)", (key, value))
@@ -233,6 +237,25 @@ def _revive_freellmapi(con):
     cur = con.execute(
         "UPDATE ai_keys SET active=1 WHERE provider='freellmapi' AND active=0")
     return cur.rowcount or 0
+
+
+def _relink_freellmapi(con):
+    """FreeLLMAPI kalitining manzilini `FREELLMAPI_URL` ga moslashtiradi.
+
+    Manzil bir marta bazaga yoziladi. Keyin Render'dagi `FREELLMAPI_URL`
+    o'zgarsa (yangi tunnel), baza eski manzilda qolib ketardi va router har
+    so'rovda o'lik manzilga urilardi. Endi muhit manzili ustun turadi.
+    """
+    base = str(getattr(config, "FREELLMAPI_URL", "") or "").strip().rstrip("/")
+    if not base or "127.0.0.1" in base or "localhost" in base:
+        return 0
+    rows = con.execute("SELECT id, base_url FROM ai_keys WHERE provider='freellmapi'").fetchall()
+    changed = 0
+    for row in rows:
+        if str(row["base_url"] or "").strip().rstrip("/") != base:
+            con.execute("UPDATE ai_keys SET base_url=?, fails=0 WHERE id=?", (base, row["id"]))
+            changed += 1
+    return changed
 
 
 def _relink_google_keys(con):
@@ -299,7 +322,7 @@ def _env_keys():
 def keys(active_only=False):
     ensure()
     sql = "SELECT * FROM ai_keys" + (" WHERE active=1" if active_only else "") + \
-          " ORDER BY fails ASC, id ASC"
+          " ORDER BY (provider='freellmapi') DESC, fails ASC, id ASC"
     return [dict(row) for row in _query(sql)]
 
 

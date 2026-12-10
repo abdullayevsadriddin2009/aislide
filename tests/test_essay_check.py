@@ -910,15 +910,15 @@ class EssayCheckerTest(unittest.TestCase):
             report = asyncio.run(ec.analyze_essay(LONG_TEXT, "uz", "Ta'lim"))
         finally:
             ai_api._chat_complete = original
-        # 1 — to'liq hisobot, 2 — QAYTA BAHOLASH, 3–4 — qisqa (faqat ballar)
-        # so'rovi ikki marta: sxemadagi nollarni nusxa ko'chirgan javob
-        # hisobotga o'tmasligi kerak. Uzun topshiriq daqiqalik token limitiga
-        # urilganda ham ball olish yo'li qolsin.
+        # 1 — to'liq hisobot, 2–3 — qisqa (faqat ballar) so'rovi ikki marta,
+        # 4 — QAYTA BAHOLASH: sxemadagi nollarni nusxa ko'chirgan javob
+        # hisobotga o'tmasligi kerak. Arzon qisqa so'rov birinchi ketadi, shunda
+        # uzun topshiriq daqiqalik token limitiga urilmaydi.
         self.assertEqual(len(calls), 4)
-        self.assertIn("QAYTA BAHOLASH", calls[1])
-        self.assertIn("Faqat JSON qaytaring", calls[2])
-        self.assertIn("avvalgi javobda barcha bandlar 0", calls[3])
-        self.assertIn("nusxa ko'chirmang", calls[2])
+        self.assertIn("Faqat JSON qaytaring", calls[1])
+        self.assertIn("avvalgi javobda barcha bandlar 0", calls[2])
+        self.assertIn("QAYTA BAHOLASH", calls[3])
+        self.assertIn("nusxa ko'chirmang", calls[1])
         self.assertTrue(report["not_graded"])
         self.assertEqual(report["reason"], "no_scores")
         # Yaroqli essega yolg'on ball qo'yilmaydi.

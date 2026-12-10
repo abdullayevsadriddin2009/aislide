@@ -37,7 +37,10 @@ import aiohttp
 import ai_pool
 from config import AI_PROXY, GOOGLE_BASE_URL
 
-MAX_CHARS = 15000          # bir marta tekshiriladigan matn hajmi
+# 6-10 varaqli qo'lyozma 15 000 belgidan uzun bo'lishi mumkin: o'shanda
+# matnning oxiri (xulosa) kesilib, «qismlar» va «izchillik» bandlari
+# noto'g'ri baholanardi. Chegara oshirildi — butun ish tahlilga tushadi.
+MAX_CHARS = 22000          # bir marta tekshiriladigan matn hajmi
 MAX_ERRORS = 30            # imlo to'liq ko'rib chiqilsin: har bir xato alohida
 MAX_IMAGE_SIDE = 2600      # qo'lyozma ingichka: kichik rasmda harflar yo'qoladi
 MIN_IMAGE_SIDE = 1700      # bundan kichik suratni kattalashtiramiz (ingichka harflar)
@@ -3219,7 +3222,8 @@ def build_prompt(text, topic="", lang="uz", retry=False, from_image=False):
         "- 0 — bajarilmagan.\n\n"
         "Muhim: quyidagi JSON sxemasidagi 0 lar — shunchaki namuna, ularni nusxa "
         "ko'chirmang. Har bir bandni matnga qarab baholang. Matn mavjud bo'lsa, "
-        "barcha bandlarga birdan 0 qo'yish mumkin emas.\n\n"
+        "barcha bandlarga birdan 0 qo'yish mumkin emas: bunday javob yaroqsiz. "
+        "12 ta banddan kamida bittasi 0 dan katta bo'lishi shart.\n\n"
         "12 ta bandning HAMMASI baholanadi: \"scores\" obyektida yuqoridagi 12 ta "
         "kalitning barchasi (uslub, qarashlar, dalillar, qismlar, mantiq, izchillik, "
         "imlo, tinish, qoshimchalar, soz, paremiya, adabiy) bo'lishi shart. "
@@ -3309,7 +3313,8 @@ ANALYSIS_SYSTEM = (
 )
 
 
-async def _request_report(body, topic, lang, retry=False, from_image=False):
+async def _request_report(body, topic, lang, retry=False, from_image=False,
+                          skip_current=False):
     """AI'dan JSON hisobot so'raydi; xato bo'lsa None.
 
     Javob uzilib qolishi yoki provayder almashishi mumkin, shuning uchun bitta
@@ -3328,7 +3333,8 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
                 raw = await ai_api._chat_complete(
                     prompt, system=system, max_tokens=4000 if attempt else 3000,
                     temperature=0.0,
-                    frequency_penalty=0.2, presence_penalty=0.0)
+                    frequency_penalty=0.2, presence_penalty=0.0,
+                    skip_current=skip_current)
         except Exception as exc:
             print(f"[check] tahlil xatosi: {type(exc).__name__}: {exc}", flush=True)
             continue
@@ -3357,10 +3363,10 @@ async def _request_report(body, topic, lang, retry=False, from_image=False):
     # Zaif model to'liq hisobotni (izohlar, xatolar, taqriz) yozib tugata
     # olmaydi va javob yarmida uziladi. Ballar esa qisqa javobda ham yetib
     # keladi, shuning uchun faqat baholarni so'rab ko'ramiz.
-    return await _request_compact(body, topic, system)
+    return await _request_compact(body, topic, system, skip_current=skip_current)
 
 
-async def _request_compact(body, topic, system=None):
+async def _request_compact(body, topic, system=None, skip_current=False):
     """Faqat 12 band ballini so'raydigan QISQA so'rov.
 
     Uzun topshiriq (12 band izohi, xatolar, taqriz) bepul tarifdagi daqiqalik
@@ -3398,7 +3404,8 @@ async def _request_compact(body, topic, system=None):
             async with _gate("analyze", ANALYZE_CONCURRENCY):
                 raw = await ai_api._chat_complete(prompt, system=system,
                                                   max_tokens=700,
-                                                  temperature=0.1 + 0.1 * attempt)
+                                                  temperature=0.1 + 0.1 * attempt,
+                                                  skip_current=skip_current)
             data = _parse_json_object(raw)
             if data and _scores_sum(data):
                 print("[check] qisqa (faqat ballar) javob ishlatildi", flush=True)
@@ -3638,24 +3645,26 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
                 report = merged
     if _unscored(report):
         # 100+ so'zli lotin matniga barcha bandlar 0 — model sxemadagi nollarni
-        # ko'chirgan bo'lishi mumkin. Bir marta qayta so'raymiz, keyin qisqa
-        # (faqat ballar) so'rov bilan urinamiz: uzun topshiriq ko'pincha
-        # daqiqalik token limitiga urilib 429 bo'ladi.
+        # ko'chirgan bo'lishi mumkin. Avval QISQA (faqat ballar) so'rov: u arzon
+        # va daqiqalik token limitiga urilmaydi. Ikkinchi urinish boshqa
+        # provayderda ketadi (skip_current): javob bergan model ko'pincha aynan
+        # o'sha nollarni qaytaradi, boshqa provayderlar esa sinalmay qolardi.
         print("[check] barcha bandlar 0 — qayta baholash so'raladi", flush=True)
-        retry_data = await _request_report(body, topic, lang, retry=True,
-                                          from_image=from_image)
-        if retry_data:
-            retry_report = normalize_report(retry_data, body, lang, topic,
-                                            from_image=from_image)
-            if retry_report["total"] > report["total"]:
-                report = retry_report
+        compact = await _request_compact(body, topic, skip_current=True)
+        if compact:
+            compact_report = normalize_report(compact, body, lang, topic,
+                                             from_image=from_image)
+            if compact_report["total"] > report["total"]:
+                report = compact_report
         if _unscored(report):
-            compact = await _request_compact(body, topic)
-            if compact:
-                compact_report = normalize_report(compact, body, lang, topic,
-                                                 from_image=from_image)
-                if compact_report["total"] > report["total"]:
-                    report = compact_report
+            retry_data = await _request_report(body, topic, lang, retry=True,
+                                              from_image=from_image,
+                                              skip_current=True)
+            if retry_data:
+                retry_report = normalize_report(retry_data, body, lang, topic,
+                                                from_image=from_image)
+                if retry_report["total"] > report["total"]:
+                    report = retry_report
         if _unscored(report):
             print("[check] AI baholay olmadi — ball qo'yilmaydi", flush=True)
             return not_graded(body, lang, topic, "no_scores")

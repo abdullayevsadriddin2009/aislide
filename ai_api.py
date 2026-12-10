@@ -3588,7 +3588,14 @@ def _failure(api, status, body, model=""):
         # yaroqli bo'lishi mumkin (relay yoki Google bir zum ishlamadi), keyingi
         # urinishda yana sinaladi.
         base = str(api.get("base_url") or "").lower()
-        if "generativelanguage" not in base and api.get("type") != "google":
+        # FreeLLMAPI uy kompyuteridagi router: manzil — tunnel. Tunnel o'chsa
+        # HTTP 530/HTML qaytadi, lekin qayta yoqilganda manzil yana ishlaydi.
+        # Uni butunlay o'chirsak, bot qayta ishga tushmaguncha router
+        # ishlatilmaydi va qo'lyozma zaif modellarda o'qilib, esse noto'g'ri
+        # baholanadi. Shu sababli faqat vaqtincha chetga suriladi (_mark_api_dead).
+        router = "freellmapi" in str(api.get("name") or "").lower()
+        if ("generativelanguage" not in base and api.get("type") != "google"
+                and not router):
             try:
                 import ai_pool
                 if api.get("key_id"):
@@ -4006,7 +4013,8 @@ def _budget_rejected(error):
 
 
 async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
-                         frequency_penalty=0.7, presence_penalty=0.5, history=None):
+                         frequency_penalty=0.7, presence_penalty=0.5, history=None,
+                         skip_current=False):
     """Try every configured model across every provider before returning fallback text.
 
     Previous implementation stopped as soon as the first provider's models ran out,
@@ -4052,7 +4060,15 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
     # Ishlamayotgan manzil (masalan, yopilgan ngrok tunneli) ro'yxat boshida
     # turib har so'rovni kutdirardi — ularni oxiriga suramiz.
     dead = [api for api in apis if _api_is_dead(api)]
-    if dead and len(dead) < len(apis):
+    if skip_current and len(apis) > 1:
+        # Qayta baholash: oldingi javob bergan provayder oxirgi o'rinda turadi.
+        # Aks holda u yana birinchi sinaladi va aynan o'sha yaroqsiz (masalan,
+        # barcha bandga 0 qo'ygan) javob qaytadi, boshqa provayderlar esa
+        # umuman sinalmaydi.
+        current = apis[CURRENT_API_INDEX % len(apis)]
+        apis = [api for api in apis if api is not current] + [current]
+        start_api = 0
+    elif dead and len(dead) < len(apis):
         apis = [api for api in apis if not _api_is_dead(api)] + dead
         start_api = 0
     else:
@@ -4077,7 +4093,10 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
         if mismatch:
             errors.append(f"{api.get('name', 'API')}: {mismatch}")
             continue
-        models = await _models_for_api(api)
+        # Router katalogidagi modellarning hammasi ishlatiladi: `auto` birinchi,
+        # keyin katalogdagi boshqa modellar (auto 429 bersa ish to'xtab qolmasin).
+        is_router = "freellmapi" in str(api.get("name") or "").lower()
+        models = await _models_for_api(api, limit=20 if is_router else 8)
         if not models:
             errors.append(f"{api.get('name', 'API')}: model topilmadi "
                           "(kalit noto'g'ri yoki /models javob bermadi)")
@@ -4149,7 +4168,11 @@ async def _chat_complete(prompt, system=None, max_tokens=2500, temperature=0.5,
                 if "quota" in low or "billing" in low:
                     _cool_key(api, 120, "bepul kvota tugagan")
                     break
-                if consecutive_rate_limits >= 3:
+                # Router o'zi model tanlaydi: uning 429 javobi bitta yuqori
+                # oqim modelining limiti, kalitning o'zi emas. Kalitni 60
+                # soniyaga o'chirsak, ishlaydigan router butunlay chetga
+                # chiqib, ish boshqa (kamroq qobiliyatli) provayderga o'tardi.
+                if consecutive_rate_limits >= 3 and not is_router:
                     _cool_key(api, 60, "so'rov limiti")
                     break
                 continue
@@ -4668,7 +4691,10 @@ async def test_api(timeout=45, concurrency=6):
         # names. A provider configured with AI_MODEL=auto has no names at all.
         # Sinov hisoboti uchun katalog to'liqroq ko'rsatiladi: admin qaysi
         # bepul modellar haqiqatan ishlashini ko'rishi kerak.
-        models = await _models_for_api(api, limit=12)
+        # Router katalogida 40 dan ortiq model bor: admin hammasini ko'rishi
+        # kerak, shuning uchun router uchun chegara kengroq.
+        router = "freellmapi" in str(api.get("name") or "").lower()
+        models = await _models_for_api(api, limit=60 if router else 12)
         if not models:
             empty.append(api["name"])
             continue
@@ -4739,6 +4765,12 @@ async def test_api(timeout=45, concurrency=6):
     by_api = {}
     for name, model, ok, detail in results:
         by_api.setdefault(name, []).append((model, ok, detail))
+
+    # Sinov faqat hisobot uchun: u yaratgan chetlatishlar haqiqiy ishga
+    # o'tmasin. Aks holda /testapi dan keyin ishlaydigan model 10-30 daqiqa
+    # «o'tkazib yuboriladi» va bot boshqa modelga o'tib ketadi.
+    _KEY_SKIP.clear()
+    _MODEL_SKIP.clear()
 
     if not report_apis:
         return "AI provayderlar sozlanmagan."
