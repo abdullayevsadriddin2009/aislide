@@ -70,6 +70,8 @@ def _retry_kb(lang):
 def _topic_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=_paint([
         [InlineKeyboardButton(text=t("check_topic_skip", lang), callback_data="check:no_topic")],
+        # Eng pastda: faqat admin profilga kiradi, tekshiruvni boshlamaydi.
+        [InlineKeyboardButton(text=ADMIN_CHECK_BTN, callback_data="adm:enter")],
     ]))
 
 
