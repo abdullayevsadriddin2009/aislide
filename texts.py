@@ -1089,6 +1089,9 @@ TEXTS = {
 # Alohida blok: 6 tilga bir joyda qo'shiladi.
 _ADMIN_QA = {
     "uz": {
+        "admin_profile_card": "👤 <b>Admin profili</b>\n\n👨‍💼 Admin: @{admin}\n\n💬 Botda muammo bo'lsa yoki ishni admin o'zi tayyorlashini xohlasangiz — pastdagi tugmani bosing va xabar yozing. Javob shu chatga keladi.",
+        "btn_admin_write": "✍️ Adminga yozish",
+        "btn_admin_panel": "⚙️ Admin panel",
         "btn_ask_admin": "✍️ Adminga savol yozish",
         "ask_admin_prompt": "✍️ <b>Adminga savol</b>\n\nSavolingizni bitta xabar qilib yozing. Javob shu chatga keladi.",
         "ask_admin_sent": "✅ Savolingiz adminga yuborildi. Javob shu chatga keladi.",
@@ -1100,6 +1103,9 @@ _ADMIN_QA = {
         "user_reply_from_admin": "📩 <b>Admin javobi</b>\n\n{text}",
     },
     "ru": {
+        "admin_profile_card": "👤 <b>Профиль админа</b>\n\n👨‍💼 Админ: @{admin}\n\n💬 Если с ботом проблема или вы хотите, чтобы работу подготовил админ — нажмите кнопку ниже и напишите сообщение. Ответ придёт в этот чат.",
+        "btn_admin_write": "✍️ Написать админу",
+        "btn_admin_panel": "⚙️ Админ-панель",
         "btn_ask_admin": "✍️ Написать админу",
         "ask_admin_prompt": "✍️ <b>Вопрос админу</b>\n\nНапишите вопрос одним сообщением. Ответ придёт в этот чат.",
         "ask_admin_sent": "✅ Вопрос отправлен админу. Ответ придёт в этот чат.",
@@ -1111,6 +1117,9 @@ _ADMIN_QA = {
         "user_reply_from_admin": "📩 <b>Ответ админа</b>\n\n{text}",
     },
     "en": {
+        "admin_profile_card": "👤 <b>Admin profile</b>\n\n👨‍💼 Admin: @{admin}\n\n💬 If the bot has a problem or you want the admin to prepare the work — press the button below and write a message. The answer comes to this chat.",
+        "btn_admin_write": "✍️ Write to the admin",
+        "btn_admin_panel": "⚙️ Admin panel",
         "btn_ask_admin": "✍️ Ask the admin",
         "ask_admin_prompt": "✍️ <b>Question to the admin</b>\n\nWrite your question in one message. The answer comes to this chat.",
         "ask_admin_sent": "✅ Your question was sent to the admin. The answer comes to this chat.",
@@ -1122,6 +1131,9 @@ _ADMIN_QA = {
         "user_reply_from_admin": "📩 <b>Admin's answer</b>\n\n{text}",
     },
     "tr": {
+        "admin_profile_card": "👤 <b>Yönetici profili</b>\n\n👨‍💼 Yönetici: @{admin}\n\n💬 Botta sorun varsa veya işi yönetici hazırlasın istiyorsanız — aşağıdaki düğmeye basıp mesaj yazın. Cevap bu sohbete gelir.",
+        "btn_admin_write": "✍️ Yöneticiye yaz",
+        "btn_admin_panel": "⚙️ Yönetici paneli",
         "btn_ask_admin": "✍️ Yöneticiye soru yaz",
         "ask_admin_prompt": "✍️ <b>Yöneticiye soru</b>\n\nSorunuzu tek mesajda yazın. Cevap bu sohbete gelir.",
         "ask_admin_sent": "✅ Sorunuz yöneticiye gönderildi. Cevap bu sohbete gelir.",
@@ -1133,6 +1145,9 @@ _ADMIN_QA = {
         "user_reply_from_admin": "📩 <b>Yönetici cevabı</b>\n\n{text}",
     },
     "de": {
+        "admin_profile_card": "👤 <b>Adminprofil</b>\n\n👨‍💼 Admin: @{admin}\n\n💬 Wenn der Bot ein Problem hat oder die Arbeit der Admin machen soll — drücken Sie die Taste unten und schreiben Sie eine Nachricht. Die Antwort kommt in diesen Chat.",
+        "btn_admin_write": "✍️ Dem Admin schreiben",
+        "btn_admin_panel": "⚙️ Admin-Panel",
         "btn_ask_admin": "✍️ Admin fragen",
         "ask_admin_prompt": "✍️ <b>Frage an den Admin</b>\n\nSchreiben Sie Ihre Frage in einer Nachricht. Die Antwort kommt in diesen Chat.",
         "ask_admin_sent": "✅ Die Frage wurde an den Admin gesendet. Die Antwort kommt in diesen Chat.",
@@ -1144,6 +1159,9 @@ _ADMIN_QA = {
         "user_reply_from_admin": "📩 <b>Antwort des Admins</b>\n\n{text}",
     },
     "fr": {
+        "admin_profile_card": "👤 <b>Profil de l'admin</b>\n\n👨‍💼 Admin : @{admin}\n\n💬 Si le bot a un problème ou si vous voulez que l'admin prépare le travail — appuyez sur le bouton ci-dessous et écrivez un message. La réponse arrive dans ce chat.",
+        "btn_admin_write": "✍️ Écrire à l'admin",
+        "btn_admin_panel": "⚙️ Panneau admin",
         "btn_ask_admin": "✍️ Écrire à l'admin",
         "ask_admin_prompt": "✍️ <b>Question à l'admin</b>\n\nÉcrivez votre question en un message. La réponse arrive dans ce chat.",
         "ask_admin_sent": "✅ Votre question a été envoyée à l'admin. La réponse arrive dans ce chat.",

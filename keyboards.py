@@ -121,6 +121,21 @@ def balance_kb(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
 
+# ===== Admin profili (yozish uchun) =====
+def admin_profile_kb(lang="uz", panel=False):
+    """«Admin tayyorlaydi» / «Admin tekshiradi» bosilganda chiqadigan tugmalar.
+
+    Asosiy tugma — «Adminga yozish»: xabar to'g'ridan-to'g'ri adminga ketadi.
+    Admin o'zi bosganda qo'shimcha «Admin panel» tugmasi ham ko'rinadi.
+    """
+    rows = [[InlineKeyboardButton(text=t("btn_admin_write", lang),
+                                  callback_data="ask:admin")]]
+    if panel:
+        rows.append([InlineKeyboardButton(text=t("btn_admin_panel", lang),
+                                          callback_data="adm:panel")])
+    return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
+
+
 # ===== Yordam: adminga savol =====
 def ask_admin_kb(lang="uz"):
     """Yordam xabaridagi «Adminga savol yozish» tugmasi."""
@@ -171,6 +186,8 @@ def services_all_kb(lang="uz"):
                                       callback_data="check:start")])
     rows.append([InlineKeyboardButton(text=t("btn_cancel", lang),
                                       callback_data="cancel")])
+    # «Yaratishni boshlash» bosilganda chiqadigan xizmatlar ro'yxati: eng pastda.
+    rows.append([InlineKeyboardButton(text=ADMIN_PREP_BTN, callback_data="adm:enter")])
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
 # ===== Parametr (pages/questions/words) =====
@@ -207,9 +224,6 @@ def confirm_kb(lang="uz"):
         [InlineKeyboardButton(text=t("btn_confirm", lang), callback_data="confirm:yes"),
          InlineKeyboardButton(text=t("btn_cancel", lang), callback_data="cancel")],
     ]
-    # «Yaratishni boshlash» bosilgandan keyin chiqadigan oynada, eng pastda.
-    # Faqat admin profilga kiradi; yaratishni boshlamaydi.
-    rows.append([InlineKeyboardButton(text=ADMIN_PREP_BTN, callback_data="adm:enter")])
     return InlineKeyboardMarkup(inline_keyboard=_paint(rows))
 
 # ===== Fan (slayd) =====

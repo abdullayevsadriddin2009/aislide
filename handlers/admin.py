@@ -10,7 +10,8 @@ import database as db
 from texts import t, btn_all  # btn_all qo'shildi (barcha tillardagi tugma matnlari uchun)
 from states import Admin
 from keyboards import (admin_kb, main_kb, check_review_kb, payment_type_kb, price_kb,
-                       channel_sub_kb, admin_user_kb, admin_reply_kb, ADMIN_PREP_BTN)
+                       channel_sub_kb, admin_user_kb, admin_reply_kb, ADMIN_PREP_BTN,
+                       admin_profile_kb)
 from services import PRICED_SERVICES, service_name
 
 router = Router()
@@ -51,20 +52,36 @@ async def cmd_admin(message: Message, state: FSMContext):
     await state.clear()
     await _menu(message)
 
+def _profile_text(lang):
+    """Admin profili: kimga yozish kerakligi ko'rsatiladi."""
+    username = str(config.ADMIN_USERNAME or "").lstrip("@") or str(config.ADMIN_ID)
+    return t("admin_profile_card", lang, admin=username)
+
+
+async def _send_profile(message, user_id):
+    lang = await _lang_safe(user_id)
+    await message.answer(_profile_text(lang),
+                         reply_markup=admin_profile_kb(lang, is_admin(user_id)))
+
+
 @router.message(F.text == ADMIN_PREP_BTN)
 async def adm_enter_message(message: Message, state: FSMContext):
-    """«Admin tayyorlaydi» tugmasi: hammaga ko'rinadi, faqat admin kiradi."""
-    if not is_admin(message.from_user.id):
-        lang = await _lang_safe(message.from_user.id)
-        await message.answer(t("not_admin", lang), reply_markup=main_kb(lang))
-        return
+    """«Admin tayyorlaydi» matni kelsa: admin profili ko'rsatiladi."""
     await state.clear()
-    await _menu(message)
+    await _send_profile(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "adm:enter")
 async def adm_enter_cb(call: CallbackQuery, state: FSMContext):
-    """Xizmatlar ro'yxati pastidagi «Admin tayyorlaydi» tugmasi."""
+    """«Admin tayyorlaydi» / «Admin tekshiradi»: admin profili va yozish tugmasi."""
+    await call.answer()
+    await state.clear()
+    await _send_profile(call.message, call.from_user.id)
+
+
+@router.callback_query(F.data == "adm:panel")
+async def adm_panel_cb(call: CallbackQuery, state: FSMContext):
+    """Admin profilidagi «Admin panel» tugmasi (faqat admin uchun)."""
     if not is_admin(call.from_user.id):
         lang = await _lang_safe(call.from_user.id)
         await call.answer(t("not_admin", lang), show_alert=True)
