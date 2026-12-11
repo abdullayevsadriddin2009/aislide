@@ -3457,17 +3457,28 @@ def _error_detail(status, body):
 # are skipped for a while instead of being probed again each time.
 _DEAD_APIS = {}
 _DEAD_API_TTL = 600
+# Uy kompyuteridagi router tuneli bir zumda uzilib, bir zumda qaytadi. Uni
+# 10 daqiqaga chetga surish tunnel tiklangandan keyin ham «router ishlamadi»
+# degani bo'lardi. Shuning uchun router uchun qisqa tanaffus.
+_ROUTER_DEAD_TTL = 45
 
 
 def _api_dead_key(api):
     return f"{str(api.get('base_url') or '').rstrip('/')}|{str(api.get('api_key') or '')[-6:]}"
 
 
+def _dead_ttl(api):
+    """Manzil uchun tanaffus: tunnel orqali ishlaydigan router tez tiklanadi."""
+    if "freellmapi" in str(api.get("name") or "").lower():
+        return _ROUTER_DEAD_TTL
+    return _DEAD_API_TTL
+
+
 def _api_is_dead(api):
     stamp = _DEAD_APIS.get(_api_dead_key(api))
     if not stamp:
         return False
-    if time.time() - stamp > _DEAD_API_TTL:
+    if time.time() - stamp > _dead_ttl(api):
         _DEAD_APIS.pop(_api_dead_key(api), None)
         return False
     return True
