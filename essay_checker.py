@@ -58,6 +58,10 @@ MIN_OCR_WORDS = 25         # bundan kam o'qilgan rasm — to'liq o'qilmagan bo'l
 OCR_CONCURRENCY = 3
 ANALYZE_CONCURRENCY = 4
 OCR_ENOUGH_WORDS = 160     # shu hajmdan keyin boshqa modelni sinash shart emas
+# Bitta varaqqa sig'adigan matn chegarasi. Model davom so'rovida o'zini
+# takrorlab yuborsa, bitta sahifa 3000+ so'z bo'lib, esse matni va 12 mezon
+# bo'yicha baho buzilardi (logda 3352 so'z holati bor).
+MAX_PAGE_WORDS = 1200
 # Bir sahifa o'qish uchun umumiy vaqt chegarasi. Bevosita 429 olgan kalitning
 # modellari navbat bilan sinalganda sahifa daqiqalab osilib qolardi: har bir
 # model javob bermasa to'liq timeout'gacha kutilardi.
@@ -1245,7 +1249,45 @@ async def _read_full_page(row, model, data, mime, prompt, kind="google",
             break
         text = joined
         print(f"[check] OCR davomi qo'shildi: {word_count(text)} so'z", flush=True)
+    if word_count(text) > MAX_PAGE_WORDS or _repeated_share(text) > 0.3:
+        before = word_count(text)
+        text = _trim_repeats(text, MAX_PAGE_WORDS)
+        print(f"[check] OCR takrori qisqartirildi: {before} → {word_count(text)} so'z",
+              flush=True)
     return text, served_any
+
+
+def _repeated_share(text):
+    """Matndagi takrorlangan gaplar ulushi (model o'zini takrorlaganini aniqlaydi)."""
+    sentences = [part.strip().lower() for part in
+                 re.split(r"(?<=[.!?])\s+", str(text or "")) if len(part.strip()) > 40]
+    if len(sentences) < 6:
+        return 0.0
+    seen = {}
+    for sentence in sentences:
+        seen[sentence] = seen.get(sentence, 0) + 1
+    repeated = sum(count for count in seen.values() if count > 1)
+    return repeated / len(sentences)
+
+
+def _trim_repeats(text, limit):
+    """Takrorlangan gaplarni olib tashlaydi va chegara oshsa matnni kesadi."""
+    kept, seen, words = [], set(), 0
+    for part in re.split(r"(?<=[.!?])\s+", str(text or "")):
+        chunk = part.strip()
+        if not chunk:
+            continue
+        key = chunk.lower()
+        if len(chunk) > 40 and key in seen:
+            continue
+        if len(chunk) > 40:
+            seen.add(key)
+        size = word_count(chunk)
+        if words + size > limit:
+            break
+        kept.append(chunk)
+        words += size
+    return " ".join(kept).strip() or str(text or "")[:max(1, limit) * 6]
 
 
 # Ustidan chizilgan (o'chirilgan) bo'lak: OCR uni ~~...~~ ichida belgilaydi.
@@ -3387,7 +3429,10 @@ async def _request_compact(body, topic, system=None, skip_current=False):
         '"sections": {"kirish": true, "asosiy": true, "xulosa": true}, '
         '"topic_match": true, "plagiarism_suspected": false, '
         '"has_plan": false, "has_epigraph": false}\n\n'
-        f"Mavzu: {topic or 'ko\'rsatilmagan'}\nESSE MATNI:\n" + body[:8000]
+        # Butun matn yuboriladi: ilgari 8000 belgi bilan cheklanardi va uzun
+        # essening xulosasi (oxiri) kesilib, «qismlar», «izchillik» va xato
+        # ro'yxati noto'g'ri chiqardi.
+        f"Mavzu: {topic or 'ko\'rsatilmagan'}\nESSE MATNI:\n" + str(body or "")[:MAX_CHARS]
     )
     # Model sxemadagi nollarni nusxa ko'chirib, yaroqli essega «hammasi 0»
     # javobini bergan holatlar bo'ldi: bunday javob hisobotga o'tmaydi (ball
@@ -3416,6 +3461,51 @@ async def _request_compact(body, topic, system=None, skip_current=False):
         except Exception as exc:
             print(f"[check] qisqa baholash xatosi: {type(exc).__name__}: {exc}",
                   flush=True)
+    return None
+
+
+async def _request_missing(body, topic, keys, skip_current=False):
+    """Faqat baholanmagan bandlarni so'raydi.
+
+    Ilgari yetishmagan band uchun butun hisobot (izohlar, xatolar, taqriz)
+    qaytadan so'ralardi: zaif model yana uzun javob bera olmay qolardi va band
+    1 ball bilan «taxminan» to'ldirilardi. Endi kichik JSON so'raladi — u
+    deyarli har doim o'tadi va ball AI tomonidan qo'yiladi.
+    """
+    import ai_api
+    wanted = [key for key in keys if key in CRITERIA_KEYS]
+    if not wanted or not str(body or "").strip():
+        return None
+    names = {key: name for key, name in CRITERIA}
+    items = "\n".join(f"- {key}: {names.get(key, key)}" for key in wanted)
+    sample = ", ".join(f'"{key}": 0' for key in wanted)
+    prompt = (
+        "Quyidagi esse matnini to'liq o'qing va FAQAT shu bandlarni baholang.\n"
+        f"{items}\n\n"
+        "Har bir bandga 0, 0.5, 1, 1.5 yoki 2 ball qo'ying (boshqa qiymat "
+        "bo'lmaydi). Sxemadagi 0 — namuna, uni nusxa ko'chirmang.\n"
+        "Javob faqat JSON bo'lsin, izoh va boshqa matn yozmang:\n"
+        f'{{"scores": {{{sample}}}}}\n\n'
+        f"Mavzu: {topic or 'ko\'rsatilmagan'}\n"
+        "ESSE MATNI:\n" + str(body or "")[:MAX_CHARS]
+    )
+    for attempt in range(2):
+        try:
+            async with _gate("analyze", ANALYZE_CONCURRENCY):
+                raw = await ai_api._chat_complete(
+                    prompt, system=ANALYSIS_SYSTEM, max_tokens=300,
+                    temperature=0.0,
+                    skip_current=skip_current or bool(attempt))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[check] yetishmagan bandlar xatosi: {type(exc).__name__}: {exc}",
+                  flush=True)
+            continue
+        data = _parse_json_object(raw)
+        if data and _map_scores(data.get("scores")):
+            print(f"[check] yetishmagan bandlar baholandi: {', '.join(wanted)}",
+                  flush=True)
+            return data
+    print(f"[check] yetishmagan bandlar baholanmadi: {', '.join(wanted)}", flush=True)
     return None
 
 
@@ -3632,17 +3722,28 @@ async def analyze_essay(text, lang="uz", topic="", from_image=False, cache_key=N
     if report.get("missing_criteria") and not blocking:
         print(f"[check] baholanmagan bandlar: {', '.join(report['missing_criteria'])} — "
               "qayta so'raladi", flush=True)
-        retry_data = await _request_report(body, topic, lang, retry=True,
-                                          from_image=from_image)
-        if retry_data:
-            merged = normalize_report(_merge_reports(data, retry_data), body, lang, topic,
+        filled = await _request_missing(body, topic, report["missing_criteria"])
+        if filled:
+            merged = normalize_report(_merge_reports(data, filled), body, lang, topic,
                                       from_image=from_image)
             if len(merged.get("missing_criteria") or []) < len(report["missing_criteria"]):
                 # Asosiy javob bu ish uchun manba: to'ldirilgan bandlarning
                 # izohlari ham undan qolsin (aks holda izoh boshqa bahoga
                 # tegishli bo'lib qoladi).
-                data = _merge_details(data, retry_data)
+                data = _merge_details(data, filled)
                 report = merged
+        if report.get("missing_criteria"):
+            # Kichik so'rov ham o'tmasa — oxirgi chora: butun hisobotni boshqa
+            # provayderdan so'rash.
+            retry_data = await _request_report(body, topic, lang, retry=True,
+                                              from_image=from_image,
+                                              skip_current=True)
+            if retry_data:
+                merged = normalize_report(_merge_reports(data, retry_data), body, lang,
+                                          topic, from_image=from_image)
+                if len(merged.get("missing_criteria") or []) < len(report["missing_criteria"]):
+                    data = _merge_details(data, retry_data)
+                    report = merged
     if _unscored(report):
         # 100+ so'zli lotin matniga barcha bandlar 0 — model sxemadagi nollarni
         # ko'chirgan bo'lishi mumkin. Avval QISQA (faqat ballar) so'rov: u arzon

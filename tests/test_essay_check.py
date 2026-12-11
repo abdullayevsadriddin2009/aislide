@@ -961,7 +961,11 @@ class EssayCheckerTest(unittest.TestCase):
         finally:
             ai_api._chat_complete = original
         self.assertEqual(len(calls), 2)
-        self.assertIn("QAYTA BAHOLASH", calls[1])
+        # Yetishmagan bandlar alohida, kichik so'rov bilan so'raladi: uzun
+        # hisobot qaytadan so'ralmaydi, shuning uchun javob o'tadi.
+        self.assertIn("FAQAT shu bandlarni baholang", calls[1])
+        self.assertIn('"adabiy": 0', calls[1])
+        self.assertNotIn('"uslub": 0', calls[1])
         self.assertEqual(report["missing_criteria"], [])
         self.assertEqual(report["total"], 24)
 
