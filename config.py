@@ -96,9 +96,21 @@ WEB_ADMIN_PORT = int(os.getenv("PORT", os.getenv("WEB_ADMIN_PORT", "5000")))
 WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "").strip()
 WEB_ADMIN_SECRET_KEY = os.getenv("WEB_ADMIN_SECRET_KEY", "").strip()
 
+# ===== Webhook (alwaysdata va shunga o'xshash hostinglar) =====
+# PUBLIC_URL     — saytning public HTTPS manzili (masalan https://calories.alwaysdata.net/aislide)
+# WEBHOOK_SECRET — webhook yo'lini yashiruvchi maxfiy qism
+# SITE_PREFIX    — sayt domendagi yo'l ostida tursa (masalan /aislide)
+PUBLIC_URL = (os.getenv("PUBLIC_URL", "").strip()
+              or (os.getenv("WEBAPP_URL", "").strip())).rstrip("/")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+SITE_PREFIX = os.getenv("SITE_PREFIX", "").strip().rstrip("/")
+if SITE_PREFIX and not SITE_PREFIX.startswith("/"):
+    SITE_PREFIX = "/" + SITE_PREFIX
+
 # ===== Telegram Mini App =====
-# HTTPS manzil (Render domeni). Bo'sh bo'lsa Mini App tugmasi ko'rsatilmaydi.
+# HTTPS manzil (Render domeni, alwaysdata sayti). Bo'sh bo'lsa Mini App tugmasi ko'rinmaydi.
 WEBAPP_URL = (os.getenv("WEBAPP_URL", "").strip()
+              or PUBLIC_URL
               or (os.getenv("RENDER_EXTERNAL_URL", "").strip())).rstrip("/")
 # Chat input yonidagi menyu tugmasining matni (Telegram cheklovi: 64 belgi).
 MINI_APP_TEXT = (os.getenv("MINI_APP_TEXT", "").strip() or "Ilova")[:64]
